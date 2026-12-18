@@ -906,6 +906,7 @@ function checkMazeScares(){
 // ---------- скример на весь экран ----------
 const flash=document.getElementById('flash');let scareFace=null,scareUntil=0;
 function jumpscare(kind){
+  if(kind==='clown')kind=Math.random()<.5?'clown':'acid'; // рандомно: старый или кислотный клоун
   if(render.aim){triggerScare(kind);return}scareFace=kind;scareUntil=performance.now()+750;scream();
   flash.style.opacity=.85;setTimeout(()=>flash.style.opacity=0,90);
   if(ws&&ws.readyState===1)ws.send(JSON.stringify({type:'scream'}));}
@@ -915,10 +916,20 @@ function drawScareFace(kind){
   ctx.fillStyle=kind==='bear'?'#8a5a2b':'#f2ead8';
   ctx.beginPath();ctx.ellipse(cx,cy,s*.72,s,0,0,7);ctx.fill();
   if(kind==='bear'){[-1,1].forEach(d=>{ctx.beginPath();ctx.arc(cx+d*s*.62,cy-s*.82,s*.3,0,7);ctx.fill();});}
+  else if(kind==='acid'){ // кислотный: пушистые неоновые волосы, розовый нос, маленькая шляпка
+    const pal=['#b8ff00','#ff2bd6','#00f0ff','#ffe600','#9d4dff'];
+    [-1,1].forEach(d=>{for(let i=0;i<26;i++){const a=i*2.399,r=s*(.18+.5*((i*37)%10)/10);
+      ctx.fillStyle=pal[i%5];ctx.beginPath();
+      ctx.arc(cx+d*s*.82+Math.cos(a)*r*.55,cy-s*.28+Math.sin(a)*r*.8,s*.17,0,7);ctx.fill();}});
+    ctx.fillStyle='#ff2bd6';ctx.beginPath();ctx.moveTo(cx-s*.22,cy-s*.92);
+    ctx.lineTo(cx+s*.05,cy-s*1.42);ctx.lineTo(cx+s*.3,cy-s*.9);ctx.closePath();ctx.fill();
+    ctx.fillStyle='#b8ff00';ctx.fillRect(cx-s*.3,cy-s*.97,s*.68,s*.09);
+    ctx.beginPath();ctx.arc(cx+s*.05,cy-s*1.42,s*.09,0,7);ctx.fill();
+    ctx.fillStyle='#ff2bd6';ctx.beginPath();ctx.arc(cx,cy+s*.07,s*.16,0,7);ctx.fill();}
   else{ctx.fillStyle='#e63946';ctx.beginPath();ctx.arc(cx,cy+s*.07,s*.15,0,7);ctx.fill();
     ctx.fillStyle='#2a9d8f';[-1,1].forEach(d=>{ctx.beginPath();ctx.arc(cx+d*s*.78,cy-s*.55,s*.24,0,7);ctx.fill();});}
   ctx.fillStyle='#000';[-1,1].forEach(d=>{ctx.beginPath();ctx.ellipse(cx+d*s*.34,cy-s*.3,s*.14,s*.22,0,0,7);ctx.fill();
-    ctx.fillStyle='#e63946';ctx.beginPath();ctx.arc(cx+d*s*.34,cy-s*.3,s*.045,0,7);ctx.fill();ctx.fillStyle='#000';});
+    ctx.fillStyle=kind==='acid'?'#b8ff00':'#e63946';ctx.beginPath();ctx.arc(cx+d*s*.34,cy-s*.3,s*.045,0,7);ctx.fill();ctx.fillStyle='#000';});
   ctx.beginPath();ctx.ellipse(cx,cy+s*.48,s*.42,s*.34,0,0,7);ctx.fill();
   ctx.fillStyle='#fff';
   for(let i=-3;i<=3;i++){ctx.beginPath();const tx=cx+i*s*.11;
@@ -2490,7 +2501,104 @@ all.forEach(finish);
 function animate(t){head.rotation.z=.095*Math.sin(2*t)+.21*Math.pow(Math.max(0,Math.sin(t*2.7)),18);head.rotation.y=.07*Math.sin(t*1.7);head.rotation.x=.06*Math.sin(2.5*t);}
 return {mask,hands,animate}
 }
-const {mask,hands,animate:animateClown}=createClown(T,scene);
+let {mask,hands,animate:animateClown}=createClown(T,scene);
+// Кислотный клоун (из upload.html): пушистые неоновые волосы, розовый нос,
+// маленькая шляпка-конус. Та же система координат mask/hands, что у старого,
+// поэтому все скримеры работают с обоими без изменений позиций.
+function createAcidClown(T,scene){
+const V=T.Vector3,pi=Math.PI,tau=2*pi,{sin,cos}=Math;
+const mat=new T.ShaderMaterial({side:T.DoubleSide,vertexShader:`
+attribute vec3 tint;attribute float emit;varying vec3 C,N,P;varying float E;
+void main(){C=tint;E=emit;N=normalMatrix*normal;P=(modelViewMatrix*vec4(position,1.)).xyz;gl_Position=projectionMatrix*vec4(P,1.);}`,fragmentShader:`
+varying vec3 C,N,P;varying float E;
+void main(){
+vec3 n=normalize(N),v=normalize(-P),l=normalize(vec3(-.48,.76,.49));
+float a=max(0.,dot(n,l)),b=max(0.,dot(n,normalize(vec3(.71,-.51,.45))));
+vec3 c=C*(vec3(.2,.16,.26)+a*vec3(.95,.97,1.04)+b*vec3(.9,.2,.7));
+c+=vec3(.35,.75,.2)*pow(max(0.,1.-abs(dot(n,v))),3.)*max(0.,n.x+.35);
+c+=.11*pow(max(0.,dot(n,normalize(v+l))),32.);
+if(E>0.)c=mix(c,C*E,min(1.,E*.59));
+gl_FragColor=vec4(c,1.);}`});
+let batch;const all=[];
+function group(x=0,y=0,z=0,parent=scene){const g=new T.Group();g.position.set(x,y,z);parent.add(g);all.push(batch={g,p:[],n:[],c:[],e:[]});return g}
+function finish(b){if(!b.p.length)return;const geo=new T.BufferGeometry(),f=(a,n)=>new T.Float32BufferAttribute(a,n);
+geo.setAttribute('position',f(b.p,3));geo.setAttribute('normal',f(b.n,3));geo.setAttribute('tint',f(b.c,3));geo.setAttribute('emit',f(b.e,1));b.g.add(new T.Mesh(geo,mat))}
+const sphere=new T.SphereGeometry(1,10,7),cyl=new T.CylinderGeometry(1,1,1,9),cone=new T.ConeGeometry(1,1,9),tmp=new V(),axis=new V(0,0,1);
+const rgb=c=>[(c>>16)/255,(c>>8&255)/255,(c&255)/255];
+function shape(geo,x,y,z,w,h,d,c,e=0,rot){const b=batch,{position:p,normal:n}=geo.attributes,[R,G,B]=rgb(c);
+for(let i=0;i<geo.index.count;i++){const k=geo.index.array[i];tmp.fromBufferAttribute(p,k);tmp.set(tmp.x*w,tmp.y*h,tmp.z*d);if(rot)tmp.applyQuaternion(rot);b.p.push(tmp.x+x,tmp.y+y,tmp.z+z);tmp.fromBufferAttribute(n,k);if(rot)tmp.applyQuaternion(rot);b.n.push(tmp.x,tmp.y,tmp.z);b.c.push(R,G,B);b.e.push(e)}}
+const ball=(...a)=>shape(sphere,...a);
+const oval=(x,y,z,a,b,d,c,rot=0,e=0)=>shape(sphere,x,y,z,a,b,d,c,e,new T.Quaternion().setFromAxisAngle(axis,rot));
+function tube(pts,w,c,down=1,e=0){const path=new T.CatmullRomCurve3(pts.map(p=>new V(...p))),g=new T.TubeGeometry(path,Math.max(7,pts.length*2),w,7,false),pos=g.attributes.position;
+for(let i=0;i<pos.count;i++){const t=g.attributes.uv.getX(i),v=path.getPointAt(t),a=1-(1-down)*t;const b=new V().fromBufferAttribute(pos,i).sub(v).multiplyScalar(a).add(v);pos.setXYZ(i,b.x,b.y,b.z)}
+shape(g,0,0,0,1,1,1,c,e)}
+function skin(rows,c,N=44){const pos=[],idx=[];
+rows.forEach(([y,w,d,z=0],i)=>{for(let j=0;j<N;j++){const a=tau*j/N;pos.push(w*sin(a),y,z+d*cos(a));const k=i*N+j,l=i*N+(j+1)%N;if(i)idx.push(k-N,l-N,k,k,l-N,l)}});
+const g=new T.BufferGeometry();g.setAttribute('position',new T.Float32BufferAttribute(pos,3));g.setIndex(idx);g.computeVertexNormals();shape(g,0,0,0,1,1,1,c)}
+const lime=0xb8ff00,pink=0xff2bd6,cyan=0x00f0ff,yel=0xffe600,vio=0x9d4dff,bone=0xf3e6d3,ink=0x120a1a;
+const mask=group(),head=group(0,0,0,mask);
+skin([[-.274,.006,.02,.061],[-.263,.059,.071,.061],[-.222,.106,.114,.04],[-.144,.146,.15,.005],[-.09,.164,.163],[-.026,.196,.173],[.018,.194,.169],[.07,.185,.157],[.115,.186,.166],[.164,.183,.16],[.217,.156,.141],[.256,.112,.103],[.284,.058,.055],[.29,.001,.001]],bone);
+for(const s of [-1,1]){
+ oval(s*.132,-.023,.113,.063,.034,.036,0xffc4d8,s*.42);
+ oval(s*.088,.057,.137,.083,.059,.036,ink,s*.27);
+ oval(s*.084,.047,.165,.034,.031,.023,0x3a6b00);
+ oval(s*.084,.047,.183,.019,.019,.009,lime,0,1.5);
+ oval(s*.084,.047,.191,.009,.012,.003,0x05080a);
+ oval(s*.079,.053,.195,.004,.004,.002,0xffffef,0,1.85);
+ tube([[s*.018,.081,.167],[s*.065,.104,.169],[s*.12,.13,.129],[s*.151,.155,.091]],.014,ink,.05);
+ tube([[s*.089,.094,.154],[s*.099,.147,.138],[s*.088,.199,.135]],.018,pink,.02);
+ for(let i=0;i<3;i++)tube([[s*(.059+i*.024),.013,.164-i*.006],[s*(.063+i*.024),-.009,.171-i*.009],[s*(.057+i*.024),-.044+i*.012,.17-i*.009]],.004-i*.0005,ink,.07);
+ oval(s*.182,-.006,-.018,.029,.054,.03,bone,s*.21);
+}
+oval(0,.016,.169,.034,.072,.038,bone);
+oval(0,-.013,.216,.047,.04,.043,pink,0,.9);
+oval(-.014,.003,.254,.012,.006,.003,0xffd0f0,.35);
+function grin(u,side,z=0){return [.166*u,-.141+.115*u*u+u*.012+side*.073*Math.pow(Math.max(0,1-u*u),.69),.187-.075*u*u+.014*side+z]}
+for(const s of [-1,1]){
+ const pts=Array.from({length:43},(_,i)=>grin(i/21-1,s));
+ tube(pts,.017,0x7a0f3a);tube(pts.map(([x,y,z])=>[x,y,z+.01]),.0095,pink,1,.7);
+ for(let i=-8;i<=8;i++){const u=i/9+(s===1?0:.027),[x,y,z]=grin(u,s,.003);
+  const h=(.034+.017*cos(i*7+s)+.04*(Math.abs(i)===5))*(1-u*u*.69);
+  tube([[x,y,z],[x-u*.002,y-s*h*.41,z+.004],[x-u*.006+.002*sin(i),y-s*h,z-.009]],.0088,i%3===0?0xd8c08a:0xfff3d0,.06)}
+}
+for(let i=0;i<42;i++){const a=i/21-1,b=(i+1)/21-1,pts=[grin(a,-1),grin(b,-1),grin(b,1),grin(a,1)];
+ const g=new T.BufferGeometry();g.setAttribute('position',new T.Float32BufferAttribute(pts.flat(),3));g.setIndex([0,1,2,2,3,0]);g.computeVertexNormals();shape(g,0,0,-.003,1,1,1,0x0a040c)}
+const pal=[lime,pink,cyan,yel,vio];let sd=11;const rnd=()=>(sd=sd*16807%2147483647)/2147483647;
+const hairs=[];
+for(const s of [-1,1]){
+ const H=group(s*.17,.1,-.02,head);hairs.push([H,s]);
+ const ctr=[s*.14,-.04,-.03],rad=[.17,.2,.13];
+ for(let i=0;i<80;i++){
+  const u=rnd()*tau,v=Math.acos(2*rnd()-1),k=Math.cbrt(rnd());
+  ball(ctr[0]+sin(v)*cos(u)*rad[0]*k,ctr[1]+cos(v)*rad[1]*k,ctr[2]+sin(v)*sin(u)*rad[2]*k,
+   .04+rnd()*.05,.04+rnd()*.05,.04+rnd()*.05,pal[(i+(s>0?2:0))%5],rnd()<.3?1.15:0)}
+ for(let i=0;i<70;i++){
+  const u=rnd()*tau,v=Math.acos(2*rnd()-1),d=[sin(v)*cos(u),cos(v),sin(v)*sin(u)];
+  const pp=[ctr[0]+d[0]*rad[0],ctr[1]+d[1]*rad[1],ctr[2]+d[2]*rad[2]],c=pal[Math.floor(rnd()*5)],l=.05+rnd()*.05,q=(rnd()-.5)*.05;
+  tube([pp,[pp[0]+d[0]*l*.5+q,pp[1]+d[1]*l*.5,pp[2]+d[2]*l*.5],[pp[0]+d[0]*l+q*2,pp[1]+d[1]*l+.01,pp[2]+d[2]*l]],.007,c,.08,.9)}
+}
+const hat=group(-.054,.242,0,head);hat.rotation.z=.26;
+shape(cone,0,.11,0,.095,.22,.09,pink);shape(cyl,0,0,0,.1,.016,.095,lime,.9);ball(0,.225,0,.03,.03,.03,lime,1.3);
+const coat=group(0,0,0,mask);
+skin([[-.69,.303,.148,-.07],[-.46,.354,.17,-.07],[-.407,.322,.155,-.07],[-.32,.128,.121,-.07],[-.2,.087,.08,-.07]],0x2a1550);
+for(let i=0;i<32;i++){const a=i*tau/32,x=.251*sin(a),z=.193*cos(a)-.024;
+ oval(x,-.335-.022*cos(a),z,.037,.078,.049,i%2?0xffc2f0:0xd8ffb0,-.57*sin(a));
+ oval(x*.88,-.293,z*.84,.034,.048,.041,i%2?0xd8ffb0:0xffa6e8,-.57*sin(a))}
+for(let i=0;i<3;i++)oval(0,-.434-i*.098,.107,.041,.041,.04,i%2?lime:pink,0,.8);
+const hands=group();
+for(const s of [-1,1]){oval(s*.32,0,-.021,.067,.077,.055,bone,s*.26);
+ for(let i=-2;i<=2;i++){const x=.32+i*.025,d=.13-.014*Math.abs(i);
+  tube([[s*x,.03,.004],[s*(x+i*.006),-.017,.067],[s*(x+i*.009),-d*.68,.089],[s*(x+i*.007),-d,.069]],.016,bone,.63);
+  tube([[s*(x+i*.007),-d+.017,.083],[s*(x+i*.007),-d,.076],[s*(x+i*.007),-d-.021,.05]],.011,lime,.05,.8)}}
+all.forEach(finish);
+mask.visible=hands.visible=false;
+function animate(t){head.rotation.z=.07*sin(2*t);head.rotation.y=.07*sin(t*1.7);head.rotation.x=.05*sin(2.5*t);
+ hairs.forEach(([H,s],i)=>{H.rotation.z=s*.07*sin(2.2*t+i);H.rotation.x=.04*sin(1.7*t+i*2)})}
+return {mask,hands,animate}
+}
+const clownOld={mask,hands,animate:animateClown};
+const clownAcid=createAcidClown(T,scene);
+
 const bone=0xd6c4a4;
 const hole=group(),splinters=group(0,0,0,hole);
 const dark=0x060609;
@@ -2559,8 +2667,9 @@ function frontWall(x,z,u){
  return best;
 }
 function horror(t){
- animateClown(t);
- uniforms.breach.value.w=0;mask.visible=hands.visible=arm.visible=hole.visible=shadow.visible=false;for(let o of debris)o.visible=false;
+ animateClown(t);clownAcid.animate(t);
+ const activeClown=haunt?.clown==='acid'?clownAcid:clownOld;mask=activeClown.mask;hands=activeClown.hands;
+ uniforms.breach.value.w=0;clownOld.mask.visible=clownOld.hands.visible=clownAcid.mask.visible=clownAcid.hands.visible=arm.visible=hole.visible=shadow.visible=false;for(let o of debris)o.visible=false;
  if(haunt){let m=haunt,k=t-m.time;
  if(m.id==='ducks'||m.id==='ferris'){
   m.elapsed=(m.elapsed||0)+Math.min(.18,Math.max(0,t-(m.last??t)));m.last=t;k=m.elapsed;
@@ -3686,7 +3795,7 @@ return draw}
 let wasMaze=false,haunt=null;
 function triggerScare(kind){
  let id=ride?.id||kind;
- haunt={id,time:performance.now()/1000,x:player.x+Math.cos(player.a)*1.75,z:player.y+Math.sin(player.a)*1.75,a:player.a};
+ haunt={id,clown:kind==='acid'?'acid':'clown',time:performance.now()/1000,x:player.x+Math.cos(player.a)*1.75,z:player.y+Math.sin(player.a)*1.75,a:player.a};
  if(id==='ducks'){creak();knock()}else laugh();
  if(ws?.readyState===1)ws.send(JSON.stringify({type:'scream'}))}
 function spatial(side,force){
