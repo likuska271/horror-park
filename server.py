@@ -4,6 +4,7 @@ from aiohttp import web
 clients={}
 ids=itertools.count(1)
 caps=dict(ducks=1,fish=1,carousel=8,ferris=32)
+toy_names=['Мишка','Зайка','Котёнок','Дракончик']
 async def send(sock,**msg):
     if not sock.closed:
         try: await sock.send_json(msg)
@@ -38,6 +39,8 @@ async def home(req):
                 for key in ('x','y','eye','angle'):
                     v=m.get(key)
                     if type(v) in (float,int) and abs(v)<1e7:p[key]=v
+                toy=m.get('toy')
+                p['toy']=toy if type(toy)==int and 0<=toy<len(toy_names) else None
                 await broadcast(ws,type=k,**p)
             elif k=='board':
                 ride=m.get('ride')
@@ -61,6 +64,20 @@ async def home(req):
                 if type(to)==int and to in clients:
                     m['from']=uid
                     await send(clients[to][0],**m)
+            elif k=='gift':
+                to=m.get('to');toy=m.get('toy')
+                target=clients.get(to) if type(to)==int else None
+                if not target or type(toy)!=int or not 0<=toy<len(toy_names):
+                    await send(ws,type='gift-failed',text='Не получилось подарить')
+                else:
+                    q=target[1]
+                    dist=math.hypot(q['x']-p['x'],q['y']-p['y'],(q.get('eye') or .5)-(p.get('eye') or .5))
+                    if dist>=2.5:
+                        await send(ws,type='gift-failed',text='Подойди вплотную к '+q['name'])
+                    else:
+                        await send(target[0],type='gift',from_id=uid,name=p['name'],toy=toy)
+                        await send(ws,type='gift-sent',name=q['name'],toy=toy)
+                        await broadcast(type='chat',name='🎁',id=0,text=p['name']+' подарил(а) '+q['name']+' игрушку: '+toy_names[toy])
             elif k in ('chat','scream'):
                 await broadcast(ws,type=k,name=p['name'],id=uid,text=str(m.get('text',''))[:500])
     finally:

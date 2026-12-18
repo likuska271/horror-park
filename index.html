@@ -535,17 +535,18 @@ function connect(){
       log('🎈 '+esc(m.player.name)+' зашёл в парк',1);updateVoiceUI();}
     else if(m.type==='leave'){const p=others.get(m.id);if(p)log('👋 '+esc(p.name)+' ушёл',1);
       others.delete(m.id);closeVoicePeer(m.id);updateVoiceUI();}
-    else if(m.type==='pos'){const p=others.get(m.id);if(p){p.x=m.x;p.y=m.y;p.angle=m.angle;p.eye=m.eye;p.ride=m.ride;}}
+    else if(m.type==='pos'){const p=others.get(m.id);if(p){p.x=m.x;p.y=m.y;p.angle=m.angle;p.eye=m.eye;p.ride=m.ride;p.toy=m.toy;}}
     else if(m.type==='rename'){const p=others.get(m.id);if(p)p.name=m.name;updateVoiceUI();}
     else if(m.type==='voice-state'){const p=others.get(m.id);if(p)p.voice=!!m.enabled;updateVoiceUI();}
     else if(m.type==='rtc-offer'||m.type==='rtc-answer'||m.type==='rtc-ice')handleVoiceSignal(m);
-    else if(m.type==='chat'&&!giftMsg(m))log('<b>'+esc(m.name)+':</b> '+esc(m.text));
+    else if(m.type==='gift'||m.type==='gift-sent'||m.type==='gift-failed')handleGift(m);
+    else if(m.type==='chat')log('<b>'+esc(m.name)+':</b> '+esc(m.text));
     else if(m.type==='scream')log('😱 '+esc(m.name)+' где-то закричал!',1);
     document.getElementById('online').textContent='🟢 в парке: '+(others.size+1);
   };
 }
 setInterval(()=>{if(ws&&ws.readyState===1&&started)
-  ws.send(JSON.stringify({type:'pos',x:player.x,y:player.y,angle:player.a,eye:player.eye,ride:ride?ride.id:null}));},100);
+  ws.send(JSON.stringify({type:'pos',x:player.x,y:player.y,angle:player.a,eye:player.eye,ride:ride?ride.id:null,toy:bag.length?bag[0]:null}));},100);
 const chatInput=document.getElementById('chatInput');
 chatInput.addEventListener('keydown',e=>{e.stopPropagation();
   if(e.key==='Enter'){const t=chatInput.value.trim();chatInput.value='';chatInput.blur();
@@ -1388,33 +1389,31 @@ const panel=document.getElementById('prizes'),gift=document.getElementById('gift
 let clearNotice;
 function tell(msg){notice.textContent=msg;clearTimeout(clearNotice);clearNotice=setTimeout(()=>notice.textContent='',3600)}
 function hold(){
-clearTimeout(bearTimer);bearCv.className='';bearState=bag.length?1:0;gift.hidden=!bearState;bearCv.style.display=bearState?'block':'none';
+clearTimeout(bearTimer);bearCv.className='';bearState=bag.length?1:0;gift.hidden=true;bearCv.style.display=bearState?'block':'none';
 if(!bearState)return;selected=bag[0];bctx.clearRect(0,0,440,380);bctx.drawImage(toys[selected],55,0,330,385);
-gift.textContent='Подарить · G'+(bag.length>1?' ('+bag.length+')':'');
 bearTimer=setTimeout(()=>{if(!panel.hidden||pending){hold();return}bearState=2;bctx.clearRect(0,0,440,380);bctx.drawImage(plush(selected,true),55,0,330,385);bearCv.className='scary';laugh();bearTimer=setTimeout(()=>{bag.shift();hold();tell('Игрушка исчезла…')},1700)},24000+Math.random()*19000)}
 function menu(title){document.exitPointerLock?.();Object.keys(keys).forEach(k=>keys[k]=false);joyVec={x:0,y:0};panel.hidden=false;panel.innerHTML='<section><h2>'+title+'</h2><div></div></section>';return panel.querySelector('div')}
 function choice(row,name,fn,pic){let el=document.createElement('button');if(pic){let img=document.createElement('img');img.src=pic.toDataURL();el.append(img)}el.append(document.createTextNode(name));el.onclick=fn;row.append(el)}
-function winBear(){let row=menu('Выбери свой приз');toyNames.forEach((name,i)=>choice(row,name,()=>{panel.hidden=true;bag.unshift(i);hold();exitRide();tell(name+' теперь с тобой. Нажми G, чтобы подарить.')},toys[i]))}
+function winBear(){let row=menu('Выбери свой приз');toyNames.forEach((name,i)=>choice(row,name,()=>{panel.hidden=true;bag.unshift(i);hold();exitRide();tell(name+' теперь с тобой. Подойди вплотную к другу и нажми G, чтобы подарить.')},toys[i]))}
 function closeMenu(){if(!panel.hidden&&panel.querySelector('h2').textContent!=='Выбери свой приз')panel.hidden=true}
-function nearFriend(p){return p&&Math.hypot(p.x-player.x,p.y-player.y,(p.eye||.5)-player.eye)<4}
-function sendToy(data){if(ws?.readyState!==1)return false;ws.send(JSON.stringify({type:'chat',text:'🎁HP1'+JSON.stringify(data)}));return true}
+function nearFriend(p){return p&&Math.hypot(p.x-player.x,p.y-player.y,(p.eye||.5)-player.eye)<2.5}
+function nearestFriend(){let best=null,bd=2.5;for(let p of others.values()){let d=Math.hypot(p.x-player.x,p.y-player.y,(p.eye||.5)-player.eye);if(d<bd){bd=d;best=p}}return best}
+function updateGiftBtn(){let p=started&&bearState===1&&!pending&&panel.hidden?nearestFriend():null;gift.hidden=!p;if(p)gift.textContent='🎁 Подарить игрушку '+p.name+' · G'+(bag.length>1?' ('+bag.length+')':'')}
+setInterval(updateGiftBtn,200);
 function offerGift(){
 if(!bearState||pending||!panel.hidden||bearState===2)return;
-let friends=[...others.values()].filter(nearFriend);
-if(!friends.length){tell('Подойди поближе к другому игроку');return}
-let row=menu('Кому подарить?');
-for(let p of friends)choice(row,p.name,()=>{panel.hidden=true;if(!nearFriend(others.get(p.id)))return tell('Игрок уже отошёл');
-let key=Math.random().toString(36).slice(2,10);if(!sendToy([0,myId,p.id,selected,key]))return tell('Нет связи');pending=key;tell('Передаю подарок…');setTimeout(()=>{if(pending===key){pending=null;tell('Нет подтверждения от друга. Игрушка осталась у тебя.')}},4700)});
-choice(row,'Отмена',closeMenu)}
+let p=nearestFriend();
+if(!p){tell('Подойди вплотную к другому игроку');return}
+if(ws?.readyState!==1)return tell('Нет связи');
+pending=p.id;updateGiftBtn();
+ws.send(JSON.stringify({type:'gift',to:p.id,toy:selected}));
+setTimeout(()=>{if(pending===p.id){pending=null;tell('Не получилось подарить. Игрушка осталась у тебя.');updateGiftBtn()}},4700)}
 gift.onclick=offerGift;
-const received=new Set();
-function giftMsg(m){
-if(typeof m.text!=='string'||!m.text.startsWith('🎁HP1'))return false;
-try{let [ack,from,to,id,key]=JSON.parse(m.text.slice(5)),p=others.get(from);
-if(to!==myId||!p||p.name!==m.name||!Number.isInteger(id)||!toyNames[id]||typeof key!=='string')return true;
-if(ack===1&&pending===key){pending=null;bag.shift();hold();tell('Подарок вручён!')}
-else if(ack===0&&nearFriend(p)&&!received.has(key)&&!pending&&bag.length<8){received.add(key);bag.unshift(id);hold();tell('Подарок от '+p.name+' — '+toyNames[id]);sendToy([1,myId,from,id,key])}
-}catch{}return true}
+function handleGift(m){
+if(m.type==='gift-sent'){pending=null;bag.shift();hold();tell('Подарок вручён '+m.name+'! 🎁');updateGiftBtn();return}
+if(m.type==='gift-failed'){pending=null;tell(m.text||'Не получилось подарить');updateGiftBtn();return}
+if(!Number.isInteger(m.toy)||!toyNames[m.toy])return;
+if(bag.length<8)bag.unshift(m.toy);hold();tell('🎁 Подарок от '+m.name+' — '+toyNames[m.toy]);updateGiftBtn()}
 
 // ---------- старт и главный цикл ----------
 const promptEl=document.getElementById('prompt');
@@ -2124,7 +2123,7 @@ function avatar(p){
 let o=group(),c=/^#[0-9a-f]{6}$/i.test(p.color)?parseInt(p.color.slice(1),16):red;
 ball(0,.49,0,.198,.257,.142,c);ball(0,.79,0,.197,.196,.185,c);ball(0,.78,.08,.157,.148,.123,black);
 for(let s of [-1,1]){ball(s*.059,.79,.193,.018,.034,.013,cream,1.6);rod([s*.154,.59,0],[s*.23,.32,0],.057,c);rod([s*.08,.32,0],[s*.09,.05,0],.067,black)}
-finish(all.pop());let tag=document.createElement('canvas');tag.width=384;tag.height=64;let map=new T.CanvasTexture(tag);let label=new T.Sprite(new T.SpriteMaterial({map}));label.position.y=1.16;label.scale.set(1.45,.24,1);o.add(label);return {o,label,tag,map}}
+finish(all.pop());let toyMeshes=maps.map(m=>{let q=new T.Mesh(quad,m);q.position.set(.31,.36,.12);q.scale.set(.30,.35,1);q.rotation.z=-.12;q.visible=false;o.add(q);return q});let tag=document.createElement('canvas');tag.width=384;tag.height=64;let map=new T.CanvasTexture(tag);let label=new T.Sprite(new T.SpriteMaterial({map}));label.position.y=1.16;label.scale.set(1.45,.24,1);o.add(label);return {o,label,tag,map,toyMeshes}}
 const reflectionCam=new T.PerspectiveCamera(), reflectionSelf=avatar(player);
 reflectionSelf.label.visible=false;reflectionSelf.o.visible=false;
 const mirrors=[[24.5,23.955],[18.5,23.955]].map(([x,z])=>{
@@ -2150,7 +2149,7 @@ function reflect(now){
   c.projectionMatrixInverse.copy(c.projectionMatrix).invert();
   for(let item of mirrors)item.mirror.visible=false;
   const self=reflectionSelf.o;
-  self.position.set(player.x,hop,player.y);self.rotation.y=pi/2-player.a;self.scale.y=1-crouch*.39;self.visible=true;
+  reflectionSelf.toyMeshes.forEach((q,i)=>q.visible=bag.length&&bag[0]===i);self.position.set(player.x,hop,player.y);self.rotation.y=pi/2-player.a;self.scale.y=1-crouch*.39;self.visible=true;
   const saved=torch.value;torch.value=.1;
   r.setRenderTarget(target);r.render(scene,c);r.setRenderTarget(null);
   torch.value=saved;self.visible=false;for(let item of mirrors)item.mirror.visible=true;
@@ -2172,7 +2171,7 @@ let wheelRide=ride?.id==='ferris',horseRide=ride?.id==='carousel',shooting=ride?
 let wr=syncRide('ferris');wheel.rotation.z=wr?track(wr,false).angle-Math.floor(wr.seat/2)*pi/8:wheelRide?ride.theta:t*.086;pods.forEach(o=>o.rotation.z=-wheel.rotation.z);
 ducks.forEach((o,i)=>{let d=shooting?ride.ducks[i]:null;o.visible=!d||d.alive;o.position.set(d?d.x:5.5+(i<3?-.79:.79)+.54*sin(t*.71+i*4),.724+i%3*.3,24.15);o.scale.x=d&&d.v<0?-1:1});
 for(let [id,p] of others){placeGuest(p);let v=people.get(id);if(!v){v=avatar(p);people.set(id,v)}
-v.o.visible=Math.hypot(p.x-player.x,p.y-player.y,(p.eye||.5)-player.eye)>.41;let seated=p.ride==='ferris'||p.ride==='carousel';v.o.position.set(p.x,seated?p.eye-.26:Math.max(0,(p.eye||.5)-.5),p.y);v.o.scale.setScalar(seated?.72:1);if(!seated)v.o.scale.y=Math.min(1,.4+1.2*(p.eye||.5));v.o.rotation.y=pi/2-(p.angle||0);let name=(voicePeers.get(id)?.speaking?'● ':'')+p.name;if(name!==v.name){v.name=name;let c=v.tag.getContext('2d');c.clearRect(0,0,384,64);c.fillStyle='#061320bb';c.fillRect(0,0,384,64);c.fillStyle='#fff4c9';c.font='bold 36px sans-serif';c.textAlign='center';c.fillText(name,192,46,367);v.map.needsUpdate=true}}
+v.o.visible=Math.hypot(p.x-player.x,p.y-player.y,(p.eye||.5)-player.eye)>.41;let seated=p.ride==='ferris'||p.ride==='carousel';v.o.position.set(p.x,seated?p.eye-.26:Math.max(0,(p.eye||.5)-.5),p.y);v.o.scale.setScalar(seated?.72:1);if(!seated)v.o.scale.y=Math.min(1,.4+1.2*(p.eye||.5));v.o.rotation.y=pi/2-(p.angle||0);v.toyMeshes.forEach((q,i)=>q.visible=p.toy===i);let name=(voicePeers.get(id)?.speaking?'● ':'')+p.name;if(name!==v.name){v.name=name;let c=v.tag.getContext('2d');c.clearRect(0,0,384,64);c.fillStyle='#061320bb';c.fillRect(0,0,384,64);c.fillStyle='#fff4c9';c.font='bold 36px sans-serif';c.textAlign='center';c.fillText(name,192,46,367);v.map.needsUpdate=true}}
 for(let [id,v] of people)if(!others.has(id)){scene.remove(v.o);v.o.children[0].geometry.dispose();v.label.material.dispose();v.map.dispose();people.delete(id)}
 cam.rotation.order='YXZ';
 if(started){cam.position.set(player.x,player.eye+.34,player.y);cam.rotation.set(player.pitch,-player.a-pi/2,0,'YXZ')}
