@@ -298,15 +298,59 @@ const walkStates=new Map();
 function updateWalk(id,x,y,now,still){
  let s=walkStates.get(id);
  if(!s){s={x,y,phase:0,swing:0,t:now};walkStates.set(id,s)}
- const dt=Math.min(.1,Math.max(.001,(now-s.t)/1000));s.t=now;
+ const rawDt=(now-s.t)/1000;s.t=now;
+ const dt=Math.min(.1,Math.max(.001,rawDt));
  let d=Math.hypot(x-s.x,y-s.y);s.x=x;s.y=y;
- if(d>1)d=0; // телепорт/посадка — не шаг
+ if(d>1||rawDt>.35)d=0; // телепорт/посадка/пауза — не шаг
  const speed=d/dt;
  const target=(!still&&speed>.18)?Math.min(1,speed/1.4):0;
- if(target>0)s.phase+=d*7.5;
- s.swing+=(target-s.swing)*Math.min(1,dt*9);
+ // Фаза — от фактически пройденного (уже интерполированного) пути:
+ // ножки шагают в такт движению, а не рывком в момент сетевого пакета.
+ if(target>0)s.phase+=d*6.2;
+ s.swing+=(target-s.swing)*(1-Math.exp(-dt*10));
  if(target===0&&s.swing<.01)s.swing=0;
  return s;
+}
+// ---------- интерполяция чужих персонажей ----------
+// Позиции приходят пакетами (20 раз/с). Ставить их как есть нельзя:
+// персонаж замирает между пакетами и телепортируется на следующем,
+// а ножки прыгают фазой в момент пакета. Поэтому держим буфер снимков
+// и рисуем чуть в прошлом (110 мс), плавно между двумя снимками;
+// при задержке пакета — короткая экстраполяция до 70 мс.
+const guestSnaps=new Map();
+function guestSnap(p){
+ const now=performance.now();
+ const snap={x:p.x,y:p.y,a:p.angle||0,eye:p.eye??.5,t:now,ride:p.ride||null};
+ let buf=guestSnaps.get(p.id);
+ const last=buf&&buf[buf.length-1];
+ if(!last||now-last.t>400||snap.ride!==last.ride||
+    Math.hypot(snap.x-last.x,snap.y-last.y)>2.5){
+  guestSnaps.set(p.id,[snap]);
+  p.rx=snap.x;p.ry=snap.y;p.ra=snap.a;p.re=snap.eye;return;
+ }
+ buf.push(snap);
+ if(buf.length>14)buf.splice(0,buf.length-14);
+}
+function guestRender(p,now){
+ const seated=p.ride==='carousel'||p.ride==='ferris';
+ let buf=guestSnaps.get(p.id);
+ if(!buf||!buf.length){guestSnap(p);buf=guestSnaps.get(p.id)}
+ const rt=now-110;
+ while(buf.length>2&&buf[1].t<=rt)buf.shift();
+ const a=buf[0],b=buf[1];
+ let ix=a.x,iy=a.y,ia=a.a,ie=a.eye;
+ if(b&&rt>a.t){
+  const span=Math.max(25,b.t-a.t);
+  let k=(rt-a.t)/span;
+  k=Math.min(k,1+Math.min(1.4,70/span)); // экстраполяция не дальше ~70 мс
+  ix=a.x+(b.x-a.x)*k;iy=a.y+(b.y-a.y)*k;ie=a.eye+(b.eye-a.eye)*k;
+  const da=((b.a-a.a)%(Math.PI*2)+Math.PI*3)%(Math.PI*2)-Math.PI;
+  ia=a.a+da*k;
+ }
+ if(seated){ // на аттракционе позиция считается по общему треку — точно и гладко
+  placeGuest(p);p.rx=p.x;p.ry=p.y;p.re=p.eye;p.ra=ia;
+ }else{p.rx=ix;p.ry=iy;p.ra=ia;p.re=ie}
+ return p;
 }
 // ---------- мультиплеер ----------
 let ws=null,myId=null;const others=new Map();
@@ -603,13 +647,13 @@ function connect(){
   ws=new WebSocket(proto+location.host);
   ws.onopen=()=>{ws.send(JSON.stringify({type:'name',name:player.name,look:player.look}));
     document.getElementById('online').textContent='🟢 ты в парке';};
-  ws.onclose=()=>{if(mp&&ride)exitRide();mp=false;waiting=null;others.clear();document.getElementById('online').textContent='🔴 связь потеряна, переподключение…';
+  ws.onclose=()=>{if(mp&&ride)exitRide();mp=false;waiting=null;others.clear();guestSnaps.clear();walkStates.clear();document.getElementById('online').textContent='🔴 связь потеряна, переподключение…';
     closeAllVoicePeers();setTimeout(connect,2500);};
   ws.onmessage=e=>{const m=JSON.parse(e.data);
     if(m.type==='clock'){offset=m.clock-(performance.now()+m.echo)/2000;return}
     if(m.type==='busy'){waiting=null;tell(busy(m.ride));return}
     if(m.type==='boarding'){
-      if(m.id!==myId){let p=others.get(m.id);if(p)Object.assign(p,{ride:m.ride,seat:m.seat,since:m.since})}
+      if(m.id!==myId){let p=others.get(m.id);if(p){Object.assign(p,{ride:m.ride,seat:m.seat,since:m.since});guestSnaps.delete(m.id);p.rx=p.x;p.ry=p.y;p.ra=p.angle||0;p.re=p.eye??.5}}
       else{
        waiting=null;
        if(nearAttraction()?.id!==m.ride||!panel.hidden){sendPark('off');return}
@@ -618,14 +662,14 @@ function connect(){
       }return
     }
     if(m.type==='welcome'){myId=m.id;mp=m.park===4;if(mp){offset=m.clock-performance.now()/1000;sendPark('clock')}const seen=new Set();
-      m.players.forEach(p=>{if(p.id!==myId){seen.add(p.id);others.set(p.id,p);ensureVoicePeer(p.id);}});
-      [...others.keys()].forEach(id=>{if(!seen.has(id)){others.delete(id);closeVoicePeer(id);}});
+      m.players.forEach(p=>{if(p.id!==myId){seen.add(p.id);others.set(p.id,p);guestSnap(p);ensureVoicePeer(p.id);}});
+      [...others.keys()].forEach(id=>{if(!seen.has(id)){others.delete(id);guestSnaps.delete(id);walkStates.delete(id);closeVoicePeer(id);}});
       if(micEnabled)sendVoiceState();updateVoiceUI();}
-    else if(m.type==='join'){others.set(m.player.id,m.player);ensureVoicePeer(m.player.id);
+    else if(m.type==='join'){others.set(m.player.id,m.player);guestSnap(m.player);ensureVoicePeer(m.player.id);
       log('🎈 '+esc(m.player.name)+' зашёл в парк',1);updateVoiceUI();}
     else if(m.type==='leave'){const p=others.get(m.id);if(p)log('👋 '+esc(p.name)+' ушёл',1);
-      others.delete(m.id);walkStates.delete(m.id);closeVoicePeer(m.id);updateVoiceUI();}
-    else if(m.type==='pos'){const p=others.get(m.id);if(p){p.x=m.x;p.y=m.y;p.angle=m.angle;p.eye=m.eye;p.ride=m.ride;p.toy=m.toy;}}
+      others.delete(m.id);walkStates.delete(m.id);guestSnaps.delete(m.id);closeVoicePeer(m.id);updateVoiceUI();}
+    else if(m.type==='pos'){const p=others.get(m.id);if(p){p.x=m.x;p.y=m.y;p.angle=m.angle;p.eye=m.eye;p.ride=m.ride;p.toy=m.toy;guestSnap(p);}}
     else if(m.type==='rename'){const p=others.get(m.id);if(p){p.name=m.name;p.look=m.look;}updateVoiceUI();}
     else if(m.type==='voice-state'){const p=others.get(m.id);if(p)p.voice=!!m.enabled;updateVoiceUI();}
     else if(m.type==='rtc-offer'||m.type==='rtc-answer'||m.type==='rtc-ice')handleVoiceSignal(m);
@@ -637,7 +681,7 @@ function connect(){
 }
 function sendPos(){if(ws&&ws.readyState===1&&started)
   ws.send(JSON.stringify({type:'pos',x:player.x,y:player.y,angle:player.a,eye:player.eye,ride:ride?ride.id:null,toy:bag.length?bag[0]:null}))}
-setInterval(sendPos,100);
+setInterval(sendPos,50);
 const chatInput=document.getElementById('chatInput');
 chatInput.addEventListener('keydown',e=>{e.stopPropagation();
   if(e.key==='Enter'){const t=chatInput.value.trim();chatInput.value='';chatInput.blur();
@@ -929,9 +973,11 @@ function drawSprites(now,horizon){
     if(a.id==='carousel'){const hr=syncRide('carousel'),hq=hr&&track(hr,true);
       if(hq){spr.spin=hq.angle-hr.seat*Math.PI/4;spr.scary=hq.speed>.95}}
     list.push(spr);});
-  others.forEach(p=>{const vp=voicePeers.get(p.id);
-    list.push({kind:'player',id:p.id,ride:p.ride,x:p.x,y:p.y,name:p.name,color:p.color,voice:!!p.voice,
-      speaking:!!(vp&&vp.speaking),eye:Math.max(0,(p.eye||.5)-.5)});});
+  others.forEach(p=>{const vp=voicePeers.get(p.id);guestRender(p,now);
+    const gw=updateWalk(p.id,p.rx,p.ry,now,p.ride==='ferris'||p.ride==='carousel');
+    list.push({kind:'player',id:p.id,ride:p.ride,x:p.rx,y:p.ry,name:p.name,color:p.color,voice:!!p.voice,
+      step:Math.sin(gw.phase)*gw.swing,swing:gw.swing,phase:gw.phase,
+      speaking:!!(vp&&vp.speaking),eye:Math.max(0,(p.re||.5)-.5)});});
   // живые объекты текущего аттракциона — в том же парке
   if(ride&&ride.id==='carousel'){
     for(let i=1;i<6;i++){const a=ride.angle+i*Math.PI/3;
@@ -1091,9 +1137,8 @@ function drawSprites(now,horizon){
       ctx.arc(u*.07,-u*.28,Math.max(2.4,u*.03),0,7);ctx.fill();
       label(s.name,-u*1.38,u);
     }else if(s.kind==='player'){
-      const walk=updateWalk(s.id,s.x,s.y,now,s.ride==='ferris'||s.ride==='carousel');
-      const step=Math.sin(walk.phase)*walk.swing;
-      const bob=-Math.abs(Math.cos(walk.phase))*u*.03*walk.swing;
+      const step=s.step||0;
+      const bob=-Math.abs(Math.cos(s.phase||0))*u*.03*(s.swing||0);
       ctx.translate(0,bob);
       ctx.fillStyle='rgba(0,0,0,.35)';ctx.beginPath();ctx.ellipse(0,0,u*.24,u*.05,0,0,7);ctx.fill();
       ctx.fillStyle=s.color||'#ffd166';ctx.fillRect(-u*.16,-u*.62,u*.32,u*.4);
@@ -2521,7 +2566,7 @@ const mirrors=[[24.5,23.955],[18.5,23.955]].map(([x,z])=>{
  }
  finish(all.pop());return {target,mirror,x,z,last:-100}
 });
-let mirrorToy=-2;
+let mirrorToy=-2,selfStep=0;
 function reflect(now){
  let toyNow=bag.length?bag[0]:-1;if(toyNow!==mirrorToy){mirrorToy=toyNow;for(let m of mirrors)m.last=-100}
  if(ride||(!inMaze&&Math.hypot(player.x-24.5,player.y-18)>2.6))return;
@@ -2535,7 +2580,6 @@ function reflect(now){
   for(let item of mirrors)item.mirror.visible=false;
   const self=reflectionSelf.o;
   reflectionSelf.toyMeshes.forEach((q,i)=>q.visible=bag.length&&bag[0]===i);
-  let selfWalk=updateWalk('self',player.x,player.y,now,!!ride),selfStep=Math.sin(selfWalk.phase)*selfWalk.swing;
   reflectionSelf.legs[0].rotation.x=selfStep*.62;reflectionSelf.legs[1].rotation.x=-selfStep*.62;
   self.position.set(player.x,hop,player.y);self.rotation.y=pi/2-player.a;self.scale.y=1-crouch*.39;self.visible=true;
   const saved=torch.value;torch.value=.1;
@@ -2558,9 +2602,10 @@ let t=clock.value=now*.001;torch.value=started&&flashlight?1:0;
 let wheelRide=ride?.id==='ferris',horseRide=ride?.id==='carousel',shooting=ride?.id==='ducks';
 let wr=syncRide('ferris');wheel.rotation.z=wr?track(wr,false).angle-Math.floor(wr.seat/2)*pi/8:wheelRide?ride.theta:t*.086;pods.forEach(o=>o.rotation.z=-wheel.rotation.z);
 ducks.forEach((o,i)=>{let d=shooting?ride.ducks[i]:null;o.visible=!d||d.alive;o.position.set(d?d.x:5.5+(i<3?-.79:.79)+.54*sin(t*.71+i*4),.724+i%3*.3,24.15);o.scale.x=d&&d.v<0?-1:1});
-for(let [id,p] of others){placeGuest(p);let v=people.get(id);let key=JSON.stringify(p.look);if(v&&v.key!==key){disposePerson(v.o);v.label.material.dispose();v.map.dispose();v=null}if(!v){v=avatar(p);v.key=key;people.set(id,v)}
-v.o.visible=Math.hypot(p.x-player.x,p.y-player.y,(p.eye||.5)-player.eye)>.41;let seated=p.ride==='ferris'||p.ride==='carousel';v.o.position.set(p.x,seated?p.eye-.26:Math.max(0,(p.eye||.5)-.5),p.y);v.o.scale.setScalar(seated?.72:1);if(!seated)v.o.scale.y=Math.min(1,.4+1.2*(p.eye||.5));v.o.rotation.y=pi/2-(p.angle||0);
-let walk=updateWalk(id,p.x,p.y,now,seated),step=Math.sin(walk.phase)*walk.swing;
+{let sw=updateWalk('self',player.x,player.y,now,!!ride);selfStep=Math.sin(sw.phase)*sw.swing}
+for(let [id,p] of others){guestRender(p,now);let v=people.get(id);let key=JSON.stringify(p.look);if(v&&v.key!==key){disposePerson(v.o);v.label.material.dispose();v.map.dispose();v=null}if(!v){v=avatar(p);v.key=key;people.set(id,v)}
+v.o.visible=Math.hypot(p.rx-player.x,p.ry-player.y,(p.re||.5)-player.eye)>.41;let seated=p.ride==='ferris'||p.ride==='carousel';v.o.position.set(p.rx,seated?p.re-.26:Math.max(0,(p.re||.5)-.5),p.ry);v.o.scale.setScalar(seated?.72:1);if(!seated)v.o.scale.y=Math.min(1,.4+1.2*(p.re||.5));v.o.rotation.y=pi/2-(p.ra||0);
+let walk=updateWalk(id,p.rx,p.ry,now,seated),step=Math.sin(walk.phase)*walk.swing;
 v.legs[0].rotation.x=step*.62;v.legs[1].rotation.x=-step*.62;
 if(!seated)v.o.position.y+=Math.abs(Math.cos(walk.phase))*.022*walk.swing;v.toyMeshes.forEach((q,i)=>q.visible=p.toy===i);let name=(voicePeers.get(id)?.speaking?'● ':'')+p.name;if(name!==v.name){v.name=name;let c=v.tag.getContext('2d');c.clearRect(0,0,384,64);c.fillStyle='#061320bb';c.fillRect(0,0,384,64);c.fillStyle='#fff4c9';c.font='bold 36px sans-serif';c.textAlign='center';c.fillText(name,192,46,367);v.map.needsUpdate=true}}
 for(let [id,v] of people)if(!others.has(id)){disposePerson(v.o);v.label.material.dispose();v.map.dispose();people.delete(id)}
