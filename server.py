@@ -77,6 +77,7 @@ async def home(req):
                     if dist>=2.5:
                         await send(ws,type='gift-failed',text='Подойди вплотную к '+q['name'])
                     else:
+                        p['toy']=None;q['toy']=toy
                         await send(target[0],type='gift',from_id=uid,name=p['name'],toy=toy)
                         await send(ws,type='gift-sent',name=q['name'],toy=toy)
                         await broadcast(type='chat',name='🎁',id=0,text=p['name']+' подарил(а) '+q['name']+' игрушку: '+toy_names[toy])

@@ -628,8 +628,9 @@ function connect(){
     document.getElementById('online').textContent='🟢 в парке: '+(others.size+1);
   };
 }
-setInterval(()=>{if(ws&&ws.readyState===1&&started)
-  ws.send(JSON.stringify({type:'pos',x:player.x,y:player.y,angle:player.a,eye:player.eye,ride:ride?ride.id:null,toy:bag.length?bag[0]:null}));},100);
+function sendPos(){if(ws&&ws.readyState===1&&started)
+  ws.send(JSON.stringify({type:'pos',x:player.x,y:player.y,angle:player.a,eye:player.eye,ride:ride?ride.id:null,toy:bag.length?bag[0]:null}))}
+setInterval(sendPos,100);
 const chatInput=document.getElementById('chatInput');
 chatInput.addEventListener('keydown',e=>{e.stopPropagation();
   if(e.key==='Enter'){const t=chatInput.value.trim();chatInput.value='';chatInput.blur();
@@ -1491,15 +1492,18 @@ let clearNotice;
 function tell(msg){notice.textContent=msg;clearTimeout(clearNotice);clearNotice=setTimeout(()=>notice.textContent='',3600)}
 function hold(){
 clearTimeout(bearTimer);bearCv.className='';bearState=bag.length?1:0;gift.hidden=true;bearCv.style.display=bearState?'block':'none';
-if(!bearState)return;selected=bag[0];bctx.clearRect(0,0,440,380);bctx.drawImage(toys[selected],55,0,330,385);
-bearTimer=setTimeout(()=>{if(!panel.hidden||pending){hold();return}bearState=2;bctx.clearRect(0,0,440,380);bctx.drawImage(plush(selected,true),55,0,330,385);bearCv.className='scary';laugh();bearTimer=setTimeout(()=>{bag.shift();hold();tell('Игрушка исчезла…')},1700)},24000+Math.random()*19000)}
+sendPos(); // другие сразу видят игрушку в руке — или её исчезновение
+if(!bearState){bctx.clearRect(0,0,440,380);try{reflectionSelf.toyMeshes.forEach(q=>q.visible=false)}catch(e){}return}
+selected=bag[0];bctx.clearRect(0,0,440,380);bctx.drawImage(toys[selected],55,0,330,385);
+let scream=()=>{if(!panel.hidden||pending){bearTimer=setTimeout(scream,1500);return}bearState=2;bctx.clearRect(0,0,440,380);bctx.drawImage(plush(selected,true),55,0,330,385);bearCv.className='scary';laugh();bearTimer=setTimeout(()=>{bag=[];hold();tell('Игрушка исчезла…')},1700)};
+bearTimer=setTimeout(scream,24000+Math.random()*19000)}
 function menu(title){document.exitPointerLock?.();Object.keys(keys).forEach(k=>keys[k]=false);joyVec={x:0,y:0};panel.hidden=false;panel.innerHTML='<section><h2>'+title+'</h2><div></div></section>';return panel.querySelector('div')}
 function choice(row,name,fn,pic){let el=document.createElement('button');if(pic){let img=document.createElement('img');img.src=pic.toDataURL();el.append(img)}el.append(document.createTextNode(name));el.onclick=fn;row.append(el)}
-function winBear(){let row=menu('Выбери свой приз');toyNames.forEach((name,i)=>choice(row,name,()=>{panel.hidden=true;bag.unshift(i);hold();exitRide();tell(name+' теперь с тобой. Подойди вплотную к другу и нажми G, чтобы подарить.')},toys[i]))}
+function winBear(){let row=menu('Выбери свой приз');toyNames.forEach((name,i)=>choice(row,name,()=>{panel.hidden=true;bag=[i];hold();exitRide();tell(name+' теперь с тобой. Подойди вплотную к другу и нажми G, чтобы подарить.')},toys[i]))}
 function closeMenu(){if(!panel.hidden&&panel.querySelector('h2').textContent!=='Выбери свой приз')panel.hidden=true}
 function nearFriend(p){return p&&Math.hypot(p.x-player.x,p.y-player.y,(p.eye||.5)-player.eye)<2.5}
 function nearestFriend(){let best=null,bd=2.5;for(let p of others.values()){let d=Math.hypot(p.x-player.x,p.y-player.y,(p.eye||.5)-player.eye);if(d<bd){bd=d;best=p}}return best}
-function updateGiftBtn(){let p=started&&bearState===1&&!pending&&panel.hidden?nearestFriend():null;gift.hidden=!p;if(p)gift.textContent='🎁 Подарить игрушку '+p.name+' · G'+(bag.length>1?' ('+bag.length+')':'')}
+function updateGiftBtn(){let p=started&&bearState===1&&!pending&&panel.hidden?nearestFriend():null;gift.hidden=!p;if(p)gift.textContent='🎁 Подарить игрушку '+p.name+' · G'}
 setInterval(updateGiftBtn,200);
 function offerGift(){
 if(!bearState||pending||!panel.hidden||bearState===2)return;
@@ -1511,10 +1515,10 @@ ws.send(JSON.stringify({type:'gift',to:p.id,toy:selected}));
 setTimeout(()=>{if(pending===p.id){pending=null;tell('Не получилось подарить. Игрушка осталась у тебя.');updateGiftBtn()}},4700)}
 gift.onclick=offerGift;
 function handleGift(m){
-if(m.type==='gift-sent'){pending=null;bag.shift();hold();tell('Подарок вручён '+m.name+'! 🎁');updateGiftBtn();return}
+if(m.type==='gift-sent'){pending=null;bag=[];hold();tell('Подарок вручён '+m.name+'! 🎁');updateGiftBtn();return}
 if(m.type==='gift-failed'){pending=null;tell(m.text||'Не получилось подарить');updateGiftBtn();return}
 if(!Number.isInteger(m.toy)||!toyNames[m.toy])return;
-if(bag.length<8)bag.unshift(m.toy);hold();tell('🎁 Подарок от '+m.name+' — '+toyNames[m.toy]);updateGiftBtn()}
+bag=[m.toy];hold();tell('🎁 Подарок от '+m.name+' — '+toyNames[m.toy]);updateGiftBtn()}
 
 // ---------- старт и главный цикл ----------
 const promptEl=document.getElementById('prompt');
@@ -1610,9 +1614,18 @@ function leaf(x,y,ang,L,w,light){
  ink.beginPath();ink.moveTo(0,0);ink.quadraticCurveTo(w,-L*.45,0,-L);ink.fillStyle='#02262d55';ink.fill();
  ink.restore()
 }
-for(let j=0;j<390;j++){
- let u=j*2.4,R=176*Math.sqrt(rnd()),x=256+cos(u)*R,y=256+sin(u)*R;
- leaf(x,y,u+1.57+(rnd()-.5)*2,39+rnd()*40,20+rnd()*19,62+rnd()*110+(256-y)*.22)
+// пятнистый подлесок под листьями: середина комка никогда не просвечивает дыркой
+for(let j=0;j<900;j++){
+ let u=rnd()*tau,lim=176+16*sin(u*5+1.3)+9*sin(u*11),R=lim*Math.sqrt(rnd());
+ let x=256+cos(u)*R,y=256+sin(u)*R,light=52+rnd()*96+(256-y)*.18;
+ ink.save();ink.translate(x,y);ink.rotate(rnd()*tau);ink.globalAlpha=.92;
+ ink.beginPath();ink.ellipse(0,0,9+rnd()*15,6+rnd()*9,0,0,tau);
+ ink.fillStyle='rgb('+[light*.45,light,light*.68].join(',')+')';ink.fill();ink.restore()
+}
+ink.globalAlpha=1;
+for(let j=0;j<560;j++){
+ let u=j*2.4,R=(168+14*sin(u*5+1.3))*Math.sqrt(rnd()),x=256+cos(u)*R,y=256+sin(u)*R;
+ leaf(x,y,u+1.57+(rnd()-.5)*2,30+rnd()*30,15+rnd()*14,62+rnd()*110+(256-y)*.22)
 }
 ink.save();ink.translate(768,0);ink.fillStyle='#60463b';ink.fillRect(-4,449,8,62);
 for(let j=0;j<236;j++){
@@ -1634,16 +1647,29 @@ function foliage(x,y,z,w,h,ang,bend,c,kind){
 }
 function pine(x,z,h,k,c){let u=rnd()*pi;for(let i=0;i<k;i++)foliage(x,0,z,h*.60,h,u+i*pi/k,0,c,1)}
 function shrub(x,z){
- let h=.76+rnd()*.25;
- ball(x,h*.46,z,.42,h*.43,.42,0x0c2821);
- for(let j=0;j<3;j++){
-  let N=[8,7,5][j];
-  for(let i=0;i<N;i++){
-   let u=tau*i/N+rnd()*.42,R=[.43,.39,.2][j],w=.52+rnd()*.23;
-   foliage(x+R*cos(u),h*(.025+j*.236),z+R*sin(u),w,w*(.77+rnd()*.23),u+pi/2+(rnd()-.5)*1.1,.04+j*.086,.44+j*.2+rnd()*.38,0)
-  }
+ // Нормальный куст: несколько комков листвы разной высоты и размера,
+ // без тёмного шара-ядра, из-за которого середина выглядела чёрной дыркой.
+ let greens=[0x1e4d36,0x265c3e,0x1a4433,0x2b6a45];
+ function clump(cx,cy,cz,size){
+  // маленькое зелёное ядрышко глубоко внутри листвы: в просветах видна зелень, а не чернота
+  ball(cx,cy,cz,size*.30,size*.27,size*.30,greens[(rnd()*greens.length)|0]);
+  let a=rnd()*pi;
+  for(let i=0;i<3;i++)foliage(cx,cy-size*.44,cz,size,size*.88,a+i*pi/3,(rnd()-.5)*.05,.55+rnd()*.55,0)
  }
- for(let i=0;i<3;i++)foliage(x,h*.51,z,.59,h*(.42+rnd()*.21),i*pi/3,.07,1.1,0)
+ clump(x+(rnd()-.5)*.08,.30+rnd()*.05,z+(rnd()-.5)*.08,.48+rnd()*.06);
+ for(let i=0;i<6;i++){
+  let u=tau*i/6+rnd()*.75,R=.17+rnd()*.08;
+  clump(x+R*cos(u),.20+rnd()*.11,z+R*sin(u),.33+rnd()*.12)
+ }
+ for(let i=0;i<2;i++){
+  let u=rnd()*tau;
+  clump(x+.10*cos(u),.42+rnd()*.07,z+.10*sin(u),.29+rnd()*.07)
+ }
+ // мелкие веточки по краям, чтобы силуэт не был круглым шаром
+ for(let i=0;i<10;i++){
+  let u=tau*i/10+rnd()*.5,R=.34+rnd()*.07,w=.25+rnd()*.11;
+  foliage(x+R*cos(u),.03+rnd()*.16,z+R*sin(u),w,w*(.85+rnd()*.3),u+pi/2+(rnd()-.5)*.9,.03,.5+rnd()*.5,0)
+ }
 }
 function plantMesh(){
  let g=new T.BufferGeometry();g.setAttribute('position',new T.Float32BufferAttribute(verts,3));g.setAttribute('tone',new T.Float32BufferAttribute(tones,1));g.setAttribute('uv',new T.Float32BufferAttribute(coords,2));g.setIndex(idx);
@@ -2330,7 +2356,7 @@ all.forEach(finish);all.length=0;
 // Объёмная 3D-игрушка в руке аватара: собирается из примитивов, видна только когда игрушка есть.
 function toy3D(id,parent){
 let fur=[0xd89b66,0xf5e8dd,0xa9a0b7,0x5dc9af][id],light=[0xffe2b7,0xffc7c8,0xfbe6db,0xd4ffe4][id],dark=0x291a27;
-let g=group(.30,.38,.10,parent);g.rotation.z=-.12;g.visible=false;
+let g=group(.165,.455,.065,parent);g.scale.setScalar(.55);g.rotation.z=-.12;g.visible=false;
 function ell(x,y,z,w,h,d,c,rz=0){shape(sphere,x,y,z,w,h,d,c,0,rz?q.setFromAxisAngle(new V(0,0,1),rz):null)}
 function cn(x,y,z,w,h,d,c,rz=0){shape(cone,x,y,z,w,h,d,c,0,rz?q.setFromAxisAngle(new V(0,0,1),rz):null)}
 // уши / рога / крылья — по виду игрушки
@@ -2461,7 +2487,9 @@ const mirrors=[[24.5,23.955],[18.5,23.955]].map(([x,z])=>{
  }
  finish(all.pop());return {target,mirror,x,z,last:-100}
 });
+let mirrorToy=-2;
 function reflect(now){
+ let toyNow=bag.length?bag[0]:-1;if(toyNow!==mirrorToy){mirrorToy=toyNow;for(let m of mirrors)m.last=-100}
  if(ride||(!inMaze&&Math.hypot(player.x-24.5,player.y-18)>2.6))return;
  for(let m of mirrors){
   const {x,z,mirror,target}=m,d=z-cam.position.z,dx=x-cam.position.x,dy=.85-cam.position.y;
