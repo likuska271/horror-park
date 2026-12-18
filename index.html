@@ -13,6 +13,15 @@
 #chatLog{height:86px;overflow-y:auto;font-size:13px;line-height:1.45;margin-bottom:6px}
 #chatLog .sys{color:#c9a7eb}#chat input{width:100%;padding:8px;border-radius:8px;border:1px solid #7b2d8b;background:#1a0b2e;color:#fff}
 #soundBtn{position:fixed;top:10px;right:10px;z-index:6;font-size:22px;background:rgba(16,6,28,.85);border:2px solid #7b2d8b;border-radius:12px;padding:6px 12px;cursor:pointer}
+#voicePanel{top:64px;right:10px;z-index:6;width:190px;max-width:46vw;padding:8px}
+#micBtn{width:100%;font-size:15px;font-weight:700;color:#fff;background:rgba(58,28,92,.95);border:2px solid #7b2d8b;border-radius:10px;padding:8px 10px;cursor:pointer}
+#micBtn.on{background:rgba(20,110,70,.95);border-color:#2a9d8f}
+#micBtn.speaking{box-shadow:0 0 0 3px rgba(42,157,143,.55),0 0 18px rgba(42,157,143,.9)}
+#voiceStatus{font-size:12px;color:#c9a7eb;margin:6px 2px 4px;line-height:1.35}
+#voiceList{display:grid;gap:3px;font-size:13px}
+.voice-row{display:flex;align-items:center;gap:6px;min-width:0;padding:3px 6px;border-radius:7px;color:#e5d4ff}
+.voice-row .voice-name{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.voice-row.speaking{background:rgba(42,157,143,.38);color:#fff;box-shadow:inset 0 0 0 1px rgba(42,157,143,.9)}
 #start{position:fixed;inset:0;background:radial-gradient(ellipse at 50% 30%,#2a0a3e,#07030d 70%);display:flex;flex-direction:column;align-items:center;justify-content:center;gap:16px;z-index:20;text-align:center;padding:20px}
 #start h1{font-size:clamp(28px,6vw,54px);color:#ffd166;text-shadow:0 0 24px #e63946,3px 3px 0 #7b2d8b}
 #start p{max-width:560px;line-height:1.6;color:#e5d4ff}
@@ -29,9 +38,12 @@
 @media(pointer:coarse){#joy,#actBtn{display:block}#chat{bottom:250px;width:56vw}#chatLog{height:56px}}
 </style></head><body>
 <canvas id="game" width="960" height="540"></canvas>
-<div id="hud" class="panel">🎡 <b>Парк-страшилка</b><br>WASD — ходить · мышь — смотреть (клик = захват)<br>E — аттракцион · F — фонарик · Enter — чат<br><span id="online">подключение…</span></div>
+<div id="hud" class="panel">🎡 <b>Парк-страшилка</b><br>WASD — ходить · мышь — смотреть (клик = захват)<br>E — аттракцион · F — фонарик · Enter — чат · 🎙️ — голос рядом<br><span id="online">подключение…</span></div>
 <div id="prompt" class="panel"></div>
 <button id="soundBtn" title="Звук">🔇</button>
+<div id="voicePanel" class="panel" aria-label="Голосовой чат">
+<button id="micBtn" type="button" aria-pressed="false" title="Включить или выключить микрофон">🎙️ Мик: выкл</button>
+<div id="voiceStatus">Голос слышно только рядом</div><div id="voiceList"></div></div>
 <div id="chat" class="panel"><div id="chatLog"></div><input id="chatInput" placeholder="Написать друзьям… (Enter)" maxlength="200"></div>
 <div id="joy"><div id="joyKnob"></div></div><button id="actBtn">E</button>
 <canvas id="bear" width="440" height="380" style="width:220px;height:190px"></canvas><div id="flash"></div>
@@ -111,19 +123,264 @@ function log(html,sys){const d=document.createElement('div');if(sys)d.className=
   d.innerHTML=html;chatLog.appendChild(d);chatLog.scrollTop=chatLog.scrollHeight;
   while(chatLog.children.length>60)chatLog.firstChild.remove();}
 function esc(s){return String(s).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));}
+// ---------- голосовой чат: WebRTC peer-to-peer, громкость по расстоянию ----------
+// Сигналинг (offer/answer/ice) идёт через существующий WebSocket по id игрока,
+// а сам голос — напрямую между браузерами. Микрофон запрашивается только по кнопке.
+const micBtn=document.getElementById('micBtn');
+const voiceStatus=document.getElementById('voiceStatus');
+const voiceList=document.getElementById('voiceList');
+const VOICE_FULL_DISTANCE=2.2; // ближе — полная громкость
+const VOICE_MAX_DISTANCE=9;    // дальше — gain 0, совсем не слышно
+const voicePeers=new Map();
+let micStream=null,micEnabled=false,micStarting=false;
+let localSpeaking=false,localSpeakingUntil=0;
+let localVoiceSource=null,localVoiceAnalyser=null,lastVoiceUiSignature='';
+const voiceLevelData=new Float32Array(512);
+
+function sendVoiceSignal(type,to,payload){
+  if(ws&&ws.readyState===1)ws.send(JSON.stringify(Object.assign({type,to},payload)));
+}
+function sendVoiceState(){
+  if(ws&&ws.readyState===1)ws.send(JSON.stringify({type:'voice-state',enabled:micEnabled}));
+}
+function voiceGainFor(id){
+  const p=others.get(id);if(!p)return 0;
+  const dist=Math.hypot(p.x-player.x,p.y-player.y,((p.eye||.5)-player.eye)*.7);
+  if(dist<=VOICE_FULL_DISTANCE)return 1;
+  if(dist>=VOICE_MAX_DISTANCE)return 0;
+  const t=(dist-VOICE_FULL_DISTANCE)/(VOICE_MAX_DISTANCE-VOICE_FULL_DISTANCE);
+  return Math.pow(.5+.5*Math.cos(Math.PI*t),1.35); // плавное затухание до нуля
+}
+function ensureVoicePeer(id){
+  id=Number(id);
+  if(!myId||!id||id===myId||voicePeers.has(id))return voicePeers.get(id);
+  if(!window.RTCPeerConnection){voiceStatus.textContent='Этот браузер не умеет голосовой чат';return null;}
+  const pc=new RTCPeerConnection({iceServers:[{urls:'stun:stun.l.google.com:19302'}]});
+  const peer={id,pc,polite:myId>id,makingOffer:false,ignoreOffer:false,pendingIce:[],
+    sender:null,transceiver:null,remoteStream:null,source:null,gain:null,analyser:null,
+    audioEl:null,speaking:false,speakingUntil:0,state:'new',closed:false};
+  voicePeers.set(id,peer);
+  pc.onicecandidate=e=>sendVoiceSignal('rtc-ice',id,{candidate:e.candidate});
+  pc.ontrack=e=>attachRemoteVoice(peer,e.streams[0]||new MediaStream([e.track]));
+  pc.onnegotiationneeded=async()=>{
+    if(peer.closed)return;
+    try{
+      peer.makingOffer=true;
+      await pc.setLocalDescription();
+      sendVoiceSignal('rtc-offer',id,{description:pc.localDescription});
+    }catch(err){console.warn('voice offer',err);}
+    finally{peer.makingOffer=false;}
+  };
+  pc.onconnectionstatechange=()=>{
+    peer.state=pc.connectionState;
+    if(pc.connectionState==='failed'&&!peer.closed){
+      try{pc.restartIce();}catch(err){console.warn('voice restartIce',err);}
+    }
+    updateVoiceUI();
+  };
+  const track=micEnabled&&micStream?micStream.getAudioTracks()[0]:null;
+  if(track)peer.sender=pc.addTrack(track,micStream);
+  else{
+    // Слышать друзей можно и со своим выключенным микрофоном.
+    peer.transceiver=pc.addTransceiver('audio',{direction:'recvonly'});
+    peer.sender=peer.transceiver.sender;
+  }
+  updateVoiceUI();
+  return peer;
+}
+async function attachLocalTrack(peer){
+  const track=micEnabled&&micStream?micStream.getAudioTracks()[0]:null;
+  if(!track||peer.closed)return;
+  const transceiver=peer.pc.getTransceivers().find(t=>
+    t.receiver&&t.receiver.track&&t.receiver.track.kind==='audio')||peer.transceiver;
+  if(transceiver){
+    peer.transceiver=transceiver;peer.sender=transceiver.sender;
+    if(transceiver.direction==='recvonly'||transceiver.direction==='inactive')
+      transceiver.direction='sendrecv';
+    if(peer.sender.track!==track)await peer.sender.replaceTrack(track);
+  }else peer.sender=peer.pc.addTrack(track,micStream);
+}
+async function flushVoiceIce(peer){
+  while(peer.pendingIce.length){
+    const candidate=peer.pendingIce.shift();
+    try{await peer.pc.addIceCandidate(candidate);}catch(err){
+      if(!peer.ignoreOffer)console.warn('voice ice',err);
+    }
+  }
+}
+async function handleVoiceSignal(m){
+  const id=Number(m.from);if(!id||id===myId)return;
+  const peer=ensureVoicePeer(id);if(!peer)return;
+  const pc=peer.pc;
+  try{
+    if(m.type==='rtc-offer'){
+      // Perfect negotiation: при встречных offer уступает «вежливый» пир.
+      const collision=peer.makingOffer||pc.signalingState!=='stable';
+      peer.ignoreOffer=!peer.polite&&collision;
+      if(peer.ignoreOffer)return;
+      if(collision&&pc.signalingState!=='stable')
+        await pc.setLocalDescription({type:'rollback'});
+      await pc.setRemoteDescription(m.description);
+      await flushVoiceIce(peer);
+      await attachLocalTrack(peer);
+      await pc.setLocalDescription();
+      sendVoiceSignal('rtc-answer',id,{description:pc.localDescription});
+    }else if(m.type==='rtc-answer'){
+      if(pc.signalingState==='have-local-offer'){
+        await pc.setRemoteDescription(m.description);
+        await flushVoiceIce(peer);
+      }
+    }else if(m.type==='rtc-ice'){
+      if(!pc.remoteDescription)peer.pendingIce.push(m.candidate);
+      else await pc.addIceCandidate(m.candidate);
+    }
+  }catch(err){
+    if(!(m.type==='rtc-ice'&&peer.ignoreOffer))console.warn('voice signal',err);
+  }
+}
+function attachRemoteVoice(peer,stream){
+  if(peer.closed||!stream||peer.remoteStream===stream)return;
+  initAudio();if(AC&&AC.state==='suspended')AC.resume().catch(()=>{});
+  if(peer.source){try{peer.source.disconnect();}catch(e){}}
+  if(!peer.gain){
+    peer.gain=AC.createGain();
+    peer.analyser=AC.createAnalyser();peer.analyser.fftSize=512;
+    peer.gain.connect(peer.analyser);peer.analyser.connect(AC.destination);
+  }
+  peer.remoteStream=stream;
+  peer.source=AC.createMediaStreamSource(stream);
+  peer.source.connect(peer.gain);
+  peer.gain.gain.value=voiceGainFor(peer.id);
+  // Тихий <audio> рядом нужен некоторым браузерам, чтобы WebRTC-поток
+  // стабильно шёл в WebAudio; звук при этом идёт только через gain выше.
+  if(!peer.audioEl){
+    peer.audioEl=document.createElement('audio');
+    peer.audioEl.muted=true;peer.audioEl.autoplay=true;peer.audioEl.playsInline=true;
+    peer.audioEl.style.display='none';document.body.appendChild(peer.audioEl);
+  }
+  peer.audioEl.srcObject=stream;
+  peer.audioEl.play().catch(()=>{});
+  updateVoiceUI();
+}
+function closeVoicePeer(id){
+  const peer=voicePeers.get(Number(id));if(!peer)return;
+  peer.closed=true;voicePeers.delete(peer.id);
+  peer.pc.onicecandidate=null;peer.pc.ontrack=null;
+  peer.pc.onnegotiationneeded=null;peer.pc.onconnectionstatechange=null;
+  try{peer.pc.close();}catch(e){}
+  [peer.source,peer.gain,peer.analyser].forEach(node=>{
+    if(node)try{node.disconnect();}catch(e){}
+  });
+  if(peer.audioEl){peer.audioEl.srcObject=null;peer.audioEl.remove();}
+  updateVoiceUI();
+}
+function closeAllVoicePeers(){[...voicePeers.keys()].forEach(closeVoicePeer);}
+function analyserLevel(analyser){
+  if(!analyser)return 0;
+  analyser.getFloatTimeDomainData(voiceLevelData);
+  let sum=0;for(let i=0;i<voiceLevelData.length;i++)sum+=voiceLevelData[i]*voiceLevelData[i];
+  return Math.sqrt(sum/voiceLevelData.length);
+}
+function updateVoiceUI(){
+  const rows=[{name:player.name+' (ты)',voice:micEnabled,speaking:localSpeaking}];
+  [...others.values()].sort((a,b)=>String(a.name).localeCompare(String(b.name),'ru'))
+    .forEach(p=>{const peer=voicePeers.get(p.id);
+      rows.push({name:p.name,voice:!!p.voice,speaking:!!(peer&&peer.speaking)});});
+  const signature=JSON.stringify([micEnabled,micStarting,localSpeaking,rows]);
+  if(signature===lastVoiceUiSignature)return;
+  lastVoiceUiSignature=signature;
+  micBtn.textContent=micStarting?'🎙️ Включаю…':micEnabled?'🎙️ Мик: вкл':'🎙️ Мик: выкл';
+  micBtn.classList.toggle('on',micEnabled);
+  micBtn.classList.toggle('speaking',localSpeaking);
+  micBtn.setAttribute('aria-pressed',String(micEnabled));
+  voiceStatus.textContent=micStarting?'Запрашиваю разрешение на микрофон…'
+    :micEnabled?'Мик включён · близко громко, далеко не слышно'
+    :'Мик выключен · друзей рядом всё равно слышно';
+  voiceList.textContent='';
+  rows.forEach(row=>{
+    const div=document.createElement('div');
+    div.className='voice-row'+(row.speaking?' speaking':'');
+    const icon=document.createElement('span');icon.textContent=row.voice?'🎙️':'🔇';
+    const name=document.createElement('span');name.className='voice-name';name.textContent=row.name;
+    div.append(icon,name);voiceList.appendChild(div);
+  });
+}
+micBtn.onclick=async()=>{
+  if(micStarting)return;
+  initAudio();if(AC&&AC.state==='suspended')await AC.resume().catch(()=>{});
+  if(micEnabled){
+    micEnabled=false;localSpeaking=false;sendVoiceState();
+    voicePeers.forEach(peer=>{
+      if(peer.sender)peer.sender.replaceTrack(null).catch(()=>{});
+    });
+    if(localVoiceSource)try{localVoiceSource.disconnect();}catch(e){}
+    if(localVoiceAnalyser)try{localVoiceAnalyser.disconnect();}catch(e){}
+    localVoiceSource=null;localVoiceAnalyser=null;
+    if(micStream)micStream.getTracks().forEach(track=>track.stop());
+    micStream=null;updateVoiceUI();
+    log('🎙️ Микрофон выключен.',1);
+    return;
+  }
+  if(!navigator.mediaDevices||!navigator.mediaDevices.getUserMedia){
+    voiceStatus.textContent='Микрофон доступен только на HTTPS или localhost';
+    log('🎙️ Браузер не дал доступ к микрофону: нужен HTTPS.',1);return;
+  }
+  micStarting=true;updateVoiceUI();
+  try{
+    micStream=await navigator.mediaDevices.getUserMedia({video:false,audio:{
+      echoCancellation:true,noiseSuppression:true,autoGainControl:true}});
+    micEnabled=true;
+    localVoiceSource=AC.createMediaStreamSource(micStream);
+    localVoiceAnalyser=AC.createAnalyser();localVoiceAnalyser.fftSize=512;
+    localVoiceSource.connect(localVoiceAnalyser); // только индикатор, без эха в динамики
+    others.forEach((p,id)=>ensureVoicePeer(id));
+    for(const peer of voicePeers.values())await attachLocalTrack(peer);
+    sendVoiceState();
+    log('🎙️ Микрофон включён. Подойди к другу — будет слышно.',1);
+  }catch(err){
+    micEnabled=false;
+    if(micStream)micStream.getTracks().forEach(track=>track.stop());
+    micStream=null;
+    voiceStatus.textContent='Не удалось включить микрофон';
+    log('🎙️ Микрофон не включился: проверь разрешение в браузере.',1);
+    console.warn('getUserMedia',err);
+  }finally{micStarting=false;updateVoiceUI();}
+};
+setInterval(()=>{
+  const now=performance.now();
+  if(micEnabled&&analyserLevel(localVoiceAnalyser)>.025)localSpeakingUntil=now+300;
+  localSpeaking=micEnabled&&now<localSpeakingUntil;
+  voicePeers.forEach(peer=>{
+    if(peer.gain&&AC){
+      // Плавно, без щелчков: позиции друзей приходят 10 раз в секунду.
+      peer.gain.gain.setTargetAtTime(voiceGainFor(peer.id),AC.currentTime,.07);
+    }
+    if(analyserLevel(peer.analyser)>.028)peer.speakingUntil=now+300;
+    peer.speaking=now<peer.speakingUntil;
+  });
+  updateVoiceUI();
+},120);
+updateVoiceUI();
 function connect(){
   const proto=location.protocol==='https:'?'wss://':'ws://';
   ws=new WebSocket(proto+location.host);
   ws.onopen=()=>{ws.send(JSON.stringify({type:'name',name:player.name}));
     document.getElementById('online').textContent='🟢 ты в парке';};
   ws.onclose=()=>{document.getElementById('online').textContent='🔴 связь потеряна, переподключение…';
-    setTimeout(connect,2500);};
+    closeAllVoicePeers();setTimeout(connect,2500);};
   ws.onmessage=e=>{const m=JSON.parse(e.data);
-    if(m.type==='welcome'){myId=m.id;m.players.forEach(p=>{if(p.id!==myId)others.set(p.id,p);});}
-    else if(m.type==='join'){others.set(m.player.id,m.player);log('🎈 '+esc(m.player.name)+' зашёл в парк',1);}
-    else if(m.type==='leave'){const p=others.get(m.id);if(p)log('👋 '+esc(p.name)+' ушёл',1);others.delete(m.id);}
+    if(m.type==='welcome'){myId=m.id;const seen=new Set();
+      m.players.forEach(p=>{if(p.id!==myId){seen.add(p.id);others.set(p.id,p);ensureVoicePeer(p.id);}});
+      [...others.keys()].forEach(id=>{if(!seen.has(id)){others.delete(id);closeVoicePeer(id);}});
+      if(micEnabled)sendVoiceState();updateVoiceUI();}
+    else if(m.type==='join'){others.set(m.player.id,m.player);ensureVoicePeer(m.player.id);
+      log('🎈 '+esc(m.player.name)+' зашёл в парк',1);updateVoiceUI();}
+    else if(m.type==='leave'){const p=others.get(m.id);if(p)log('👋 '+esc(p.name)+' ушёл',1);
+      others.delete(m.id);closeVoicePeer(m.id);updateVoiceUI();}
     else if(m.type==='pos'){const p=others.get(m.id);if(p){p.x=m.x;p.y=m.y;p.angle=m.angle;p.eye=m.eye;p.ride=m.ride;}}
-    else if(m.type==='rename'){const p=others.get(m.id);if(p)p.name=m.name;}
+    else if(m.type==='rename'){const p=others.get(m.id);if(p)p.name=m.name;updateVoiceUI();}
+    else if(m.type==='voice-state'){const p=others.get(m.id);if(p)p.voice=!!m.enabled;updateVoiceUI();}
+    else if(m.type==='rtc-offer'||m.type==='rtc-answer'||m.type==='rtc-ice')handleVoiceSignal(m);
     else if(m.type==='chat')log('<b>'+esc(m.name)+':</b> '+esc(m.text));
     else if(m.type==='scream')log('😱 '+esc(m.name)+' где-то закричал!',1);
     document.getElementById('online').textContent='🟢 в парке: '+(others.size+1);
@@ -346,8 +603,9 @@ function drawSprites(now,horizon){
   ATTRACTIONS.forEach(a=>{
     if(ride&&(ride.id==='carousel'||ride.id==='ferris')&&ride.id===a.id)return; // ты НА нём, билборд не нужен
     list.push({kind:a.id,x:a.x,y:a.y,name:a.name});});
-  others.forEach(p=>list.push({kind:'player',x:p.x,y:p.y,name:p.name,color:p.color,
-    eye:Math.max(0,(p.eye||.5)-.5)}));
+  others.forEach(p=>{const vp=voicePeers.get(p.id);
+    list.push({kind:'player',x:p.x,y:p.y,name:p.name,color:p.color,voice:!!p.voice,
+      speaking:!!(vp&&vp.speaking),eye:Math.max(0,(p.eye||.5)-.5)});});
   // живые объекты текущего аттракциона — в том же парке
   if(ride&&ride.id==='carousel'){
     for(let i=1;i<6;i++){const a=ride.angle+i*Math.PI/3;
@@ -524,7 +782,7 @@ function drawSprites(now,horizon){
       ctx.fillStyle='rgba(230,57,70,.55)';
       ctx.beginPath();ctx.arc(-u*.1,-u*.68,Math.max(2,u*.035),0,7);
       ctx.arc(u*.1,-u*.68,Math.max(2,u*.035),0,7);ctx.fill();
-      label(s.name,-u*1.02,u);
+      label((s.speaking?'🎙️ ':s.voice?'🎙 ':'')+s.name,-u*1.02,u,s.speaking);
     }
     ctx.restore();
   });
@@ -557,11 +815,13 @@ function drawSprites(now,horizon){
     ctx.fillStyle='#000';ctx.beginPath();ctx.arc(u*.115,-u*.095,Math.max(1.6,u*.016),0,7);ctx.fill();
     ctx.restore();
   }
-  function label(text,y,u){const fs=Math.max(16,Math.min(32,u*.14));
+  function label(text,y,u,speaking){const fs=Math.max(16,Math.min(32,u*.14));
     ctx.font=`bold ${fs}px system-ui`;ctx.textAlign='center';
-    ctx.fillStyle='rgba(0,0,0,.55)';
+    ctx.fillStyle=speaking?'rgba(12,90,66,.78)':'rgba(0,0,0,.55)';
     const w=ctx.measureText(text).width+18;ctx.fillRect(-w/2,y-fs*.95,w,fs*1.25);
-    ctx.fillStyle='#ffd166';ctx.fillText(text,0,y);}
+    if(speaking){ctx.strokeStyle='#2a9d8f';ctx.lineWidth=2;
+      ctx.strokeRect(-w/2,y-fs*.95,w,fs*1.25);}
+    ctx.fillStyle=speaking?'#d8fff3':'#ffd166';ctx.fillText(text,0,y);}
 }
 // ---------- аттракционы: катание ВНУТРИ парка, без окон и отдельных сцен ----------
 // Позиция/камера игрока реально едет: карусель крутит вокруг центра, колесо
@@ -814,6 +1074,8 @@ document.getElementById('startBtn').onclick=()=>{
   connect();
   log('🎡 Добро пожаловать в парк, '+esc(player.name)+'! Аттракционы бесплатные — подходи и жми E.',1);
   log('🦆 Тир слева внизу, 🎠 карусель справа вверху, 🎡 колесо слева вверху, 😱 комната страха справа внизу.',1);
+  log('🎙️ Голосовой чат — кнопка справа: близко слышно громко, далеко не слышно.',1);
+  updateVoiceUI();
 };
 let lastT=performance.now();
 function loop(now){
