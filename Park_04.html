@@ -146,11 +146,11 @@ const layout=[
 '#..........#',
 '#.##.##.##.#',
 '#..#.#...#.#',
-'##...#.#.#.#',
+'##...#.###.#',
 '#..#......##'.slice(0,10)+'##',
 '#.#..#....##',
 '#......#...#'];
-// An east approach to the exit and a loop in the west wing.
+// Wall at (25,24) blocks the direct view/passage to the exit; reach it via the right-hand (west) entrance at x=23, then east along y=25.
 layout[7]='#..#......##';
 layout[8]='#.#..#.##..#';
 layout[9]='#......#...#';
