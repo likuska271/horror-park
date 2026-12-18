@@ -2169,6 +2169,38 @@ function fishDraw(t){
 }
 
 all.forEach(finish);all.length=0;
+// Объёмная 3D-игрушка в руке аватара: собирается из примитивов, видна только когда игрушка есть.
+function toy3D(id,parent){
+let fur=[0xd89b66,0xf5e8dd,0xa9a0b7,0x5dc9af][id],light=[0xffe2b7,0xffc7c8,0xfbe6db,0xd4ffe4][id],dark=0x291a27;
+let g=group(.30,.38,.10,parent);g.rotation.z=-.12;g.visible=false;
+function ell(x,y,z,w,h,d,c,rz=0){shape(sphere,x,y,z,w,h,d,c,0,rz?q.setFromAxisAngle(new V(0,0,1),rz):null)}
+function cn(x,y,z,w,h,d,c,rz=0){shape(cone,x,y,z,w,h,d,c,0,rz?q.setFromAxisAngle(new V(0,0,1),rz):null)}
+// уши / рога / крылья — по виду игрушки
+for(let s of [-1,1]){
+ if(id===0){ell(s*.070,.155,0,.036,.036,.026,fur);ell(s*.070,.155,.018,.021,.021,.014,light)} // мишка: круглые уши
+ if(id===1){ell(s*.052,.225,-.005,.029,.098,.021,fur,-s*.22);ell(s*.060,.225,.013,.016,.072,.011,0xffc7c8,-s*.22)} // зайка: длинные уши
+ if(id===2){cn(s*.064,.172,0,.042,.080,.030,fur,-s*.24);cn(s*.064,.166,.016,.024,.052,.016,light,-s*.24)} // котёнок: треугольные уши
+ if(id===3){cn(s*.058,.178,-.01,.020,.085,.020,0xffcb71,-s*.38); // дракончик: рога
+   ell(s*.105,.015,-.055,.028,.085,.012,fur,s*.85);ell(s*.100,.015,-.042,.017,.060,.008,light,s*.85)} // и крылья сзади
+ ell(s*.082,-.055,.015,.030,.062,.030,fur,s*.55); // лапки-руки
+ ell(s*.056,-.168,.030,.042,.031,.056,fur);ell(s*.056,-.168,.072,.025,.019,.016,light); // ножки с подошвами
+}
+// тело и голова
+ell(0,-.070,0,.086,.096,.071,fur);ell(0,-.078,.043,.059,.071,.040,light);
+ell(0,.085,0,.096,.086,.081,fur);
+ell(0,.052,.062,id===3?.054:.045,.033,.036,light); // мордочка
+ell(0,.068,.094,.017,.011,.012,dark); // нос
+for(let s of [-1,1]){
+ ell(s*.038,.106,.071,.012,.016,.011,dark);ell(s*.034,.112,.080,.004,.005,.004,cream); // глаза с бликом
+ ell(s*.064,.058,.062,.016,.010,.010,0xf9a49a); // румянец
+ ell(s*.027,.002,.074,.031,.018,.015,0xe03942,s*.35); // бантик
+ if(id===2)for(let k=0;k<3;k++)rod([s*.030,.055-k*.012,.088],[s*.105,.065-k*.020,.070],.0022,cream); // усы котёнка
+ if(id===3)ell(s*.020,.058,.098,.006,.005,.005,dark); // ноздри дракончика
+}
+ell(0,.002,.080,.013,.013,.011,0xad102d); // узел бантика
+if(id===2){rod([.05,-.14,-.05],[.13,-.10,-.09],.016,fur);rod([.13,-.10,-.09],[.145,-.01,-.08],.014,fur)} // хвост котёнка
+if(id===3){rod([0,-.15,-.05],[.09,-.185,-.11],.020,fur);cn(.115,-.185,-.12,.028,.060,.014,0xffcb71,-1.25)} // хвост дракончика со стрелкой
+finish(all.pop());return g}
 const people=new Map();
 function avatar(p){
 let o=group(),c=/^#[0-9a-f]{6}$/i.test(p.color)?parseInt(p.color.slice(1),16):red;
@@ -2177,7 +2209,7 @@ for(let s of [-1,1]){ball(s*.059,.79,.193,.018,.034,.013,cream,1.6);rod([s*.154,
 finish(all.pop());
 let legs=[-1,1].map(s=>{let g=group(s*.08,.32,0,o);
  rod([0,0,0],[s*.01,-.27,0],.067,black);ball(s*.01,-.285,.035,.058,.034,.095,black);
- finish(all.pop());return g});let toyMeshes=maps.map(m=>{let q=new T.Mesh(quad,m);q.position.set(.31,.36,.12);q.scale.set(.30,.35,1);q.rotation.z=-.12;q.visible=false;o.add(q);return q});let tag=document.createElement('canvas');tag.width=384;tag.height=64;let map=new T.CanvasTexture(tag);let label=new T.Sprite(new T.SpriteMaterial({map}));label.position.y=1.16;label.scale.set(1.45,.24,1);o.add(label);return {o,label,tag,map,toyMeshes,legs}}
+ finish(all.pop());return g});let toyMeshes=[0,1,2,3].map(id=>toy3D(id,o));let tag=document.createElement('canvas');tag.width=384;tag.height=64;let map=new T.CanvasTexture(tag);let label=new T.Sprite(new T.SpriteMaterial({map}));label.position.y=1.16;label.scale.set(1.45,.24,1);o.add(label);return {o,label,tag,map,toyMeshes,legs}}
 const reflectionCam=new T.PerspectiveCamera(), reflectionSelf=avatar(player);
 reflectionSelf.label.visible=false;reflectionSelf.o.visible=false;
 const mirrors=[[24.5,23.955],[18.5,23.955]].map(([x,z])=>{
