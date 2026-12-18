@@ -200,15 +200,16 @@ const ATTRACTIONS=[
 // спрайты декора: лампочки, деревья, палатки
 const decor=[];
 for(let i=2;i<MW-2;i+=2){decor.push({t:'lamp',x:i+.5,y:14.5});decor.push({t:'lamp',x:14.5,y:i+.5});}
-for(let i=4;i<40;i+=4){if(Math.abs(i-14)>1)decor.push({t:'lamp',x:i+.5,y:33.5});
+for(let i=4;i<40;i+=4){if(Math.abs(i-14)>1&&i!==24)decor.push({t:'lamp',x:i+.5,y:33.5}); // фонарь не во входе шатра пауков
  if(i>16&&Math.abs(i-33)>1)decor.push({t:'lamp',x:33.5,y:i+.5});}
 [[2.5,8.5],[8.5,2.5],[21.5,2.5],[27.5,8.5],[2.5,21.5],[8.5,27.5],[12.5,12.5],[16.2,17.5],[12.5,17.5],[17.5,12.5],[27.5,14.5],[2.5,14.5],
  [31.5,3.5],[38.5,3.5],[38.5,21.5],[31.5,27.5],[38.5,37.5],[25.5,38.5],[6.5,38.5],[3.5,32.5],[21.5,32.5],[30.5,37.5]]
  .forEach(p=>decor.push({t:'tree',x:p[0],y:p[1]}));
-decor.push({t:'tent',x:11.5,y:5.5},{t:'tent',x:5.5,y:11.5},{t:'tent',x:7.5,y:35.5},{t:'tent',x:24.5,y:35.5});
+decor.push({t:'tent',x:11.5,y:5.5},{t:'tent',x:5.5,y:11.5},{t:'tent',x:7.5,y:35.5});
+const SPIDER_TENT={x:24.5,y:36,r:2.35}; // большой шатёр пауков на юге, вход с аллеи через бахрому
 const player={x:14.5,y:16.5,a:-2.44,pitch:.19,eye:.5,name:'Гость',color:'#ffd166'};
 let ride=null; // катание ВНУТРИ парка: камера/позиция игрока реально едет на аттракционе
-let started=false,flashlight=false,inMaze=false,bearState=0,bearTimer=0;
+let started=false,flashlight=false,inMaze=false,bearState=0,bearTimer=0,inNightmareRealm=false,shakeUntil=0,bloodUntil=0;
 const keys={};let joyVec={x:0,y:0};
 // ---------- звук: синтез WebAudio ----------
 let AC=null,soundOn=false,master=null;
@@ -692,14 +693,27 @@ function placeGuest(p){
  if(p.ride==='ferris'){let q=track(p,false);p.x=5.5+3.8*Math.cos(q.angle)+q.side;p.y=6.93;p.eye=4.21+3.8*Math.sin(q.angle)}
  if(p.ride==='fortune'){p.x=14.5;p.y=33.48;p.eye=.56}
  if(p.ride==='hammer'){p.x=34.5;p.y=33.48;p.eye=.58}
- if(p.ride==='train'){let q=trainPos(p);p.x=q.x;p.y=q.y;p.eye=.68}
+ if(p.ride==='train'){let q=trainPos(p);p.x=q.x;p.y=q.y;p.eye=q.phase==='nightmare'?.7:.68}
 }
-const TRAIN_DUR=26;
+const TRAIN_BOARDING_SEC=8,TRAIN_APPROACH_SEC=3.2,TRAIN_HORROR_SEC=9.2,TRAIN_RETURN_SEC=3.6;
+const TRAIN_DUR=TRAIN_BOARDING_SEC+TRAIN_APPROACH_SEC+TRAIN_HORROR_SEC+TRAIN_RETURN_SEC;
 function trainPos(r){let el=r.since?Math.max(0,netTime()-r.since):(r.t||0);
- let u=Math.min(1,Math.max(0,(el-4)/(TRAIN_DUR-8))); // 4с посадка, потом круг
- let th=Math.PI+u*Math.PI*2-(r.seat||0)*.16;
- return{el,u,th,x:35.5+Math.cos(th)*3.8,y:11.5+Math.sin(th)*4.6,
-  a:Math.atan2(Math.cos(th)*4.6,-Math.sin(th)*3.8)}}
+ let th=Math.PI,phase='boarding',countdown=0,realmU=0;
+ if(el<TRAIN_BOARDING_SEC){countdown=TRAIN_BOARDING_SEC-el}
+ else if(el<TRAIN_BOARDING_SEC+TRAIN_APPROACH_SEC){phase='approach';
+  let u=(el-TRAIN_BOARDING_SEC)/TRAIN_APPROACH_SEC;th=Math.PI+.54*Math.PI*(u*(.35+.65*u))}
+ else if(el<TRAIN_BOARDING_SEC+TRAIN_APPROACH_SEC+TRAIN_HORROR_SEC){phase='nightmare';
+  realmU=(el-TRAIN_BOARDING_SEC-TRAIN_APPROACH_SEC)/TRAIN_HORROR_SEC;th=1.54*Math.PI+.92*Math.PI*realmU}
+ else if(el<TRAIN_DUR){phase='return';realmU=1;
+  let u=(el-TRAIN_BOARDING_SEC-TRAIN_APPROACH_SEC-TRAIN_HORROR_SEC)/TRAIN_RETURN_SEC;
+  th=2.46*Math.PI+.54*Math.PI*(u*(1.28-.28*u))}
+ else{phase='arrived';realmU=1;th=3*Math.PI}
+ let seat=r.seat||0,carIdx=Math.floor(seat/2),lat=seat%2?.11:-.11,carTh=th-carIdx*.34;
+ let dx=-3.8*Math.sin(carTh),dy=4.6*Math.cos(carTh),len=Math.hypot(dx,dy)||1,nx=dy/len,ny=-dx/len;
+ let x=35.5+Math.cos(carTh)*3.8+nx*lat,y=11.5+Math.sin(carTh)*4.6+ny*lat;
+ if(phase==='nightmare'){x=120+lat;y=120+realmU*26-carIdx*1.35} // телепорт в отдельную кошмарную локацию
+ return{el,u:realmU,th,carTh,phase,countdown,realmU,carIdx,lat,x,y,
+  a:phase==='nightmare'?Math.PI/2:Math.atan2(dy,dx)}}
 function busy(id){return ['fish','ducks','fortune','hammer'].includes(id)?'Сейчас занято. Подожди, пока игрок закончит.':'Все места заняты'}
 function description(a){
  const n=[...others.values()].filter(p=>p.ride===a.id).length;
@@ -827,6 +841,9 @@ joy.addEventListener('touchend',()=>{joyVec={x:0,y:0};knob.style.left='39px';kno
  actBtn.addEventListener('click',actFire);}
 function solid(x,y){
  if(x>=17&&x<27&&Math.abs(y-28)<.065)return true;
+ if(render.aim){let td=Math.hypot(x-SPIDER_TENT.x,y-SPIDER_TENT.y);
+  if(td<.16)return true; // центральный шест шатра
+  if(td>2.08&&td<2.62&&!(y<SPIDER_TENT.y-1.95&&Math.abs(x-SPIDER_TENT.x)<.62))return true} // стены шатра, проход только через бахрому спереди
  if(render.aim&&(Math.hypot(x-pondX,y-pondZ)<1.63||Math.hypot(x-24.5,y-5.5)<2.33||Math.abs(x-5.5)<3.22&&y>23.23&&y<25.02||Math.abs(x-5.5)<3.93&&y>4.6&&y<7.38||decor.some(d=>d.t!=='lamp'&&Math.hypot(x-d.x,y-d.y)<(d.t==='tent'?1:.16))||
  Math.hypot(x-14.5,y-35.5)<1.48||Math.abs(x-34.5)<.85&&Math.abs(y-31.5)<.78||
  Math.abs(Math.hypot((x-35.5)/3.8,(y-11.5)/4.6)-1)<.19||
@@ -1415,17 +1432,18 @@ function startRide(id){
     setRideHud('🔨 Поймай красную зону от 82%! <b>Клик / Пробел</b> — удар молотом · <b>Esc/E</b> — уйти.');
     log('🔨 '+esc(player.name)+' испытывает силу на «Молоте кошмара»!',1);
   }else if(id==='train'){
-    ride={id,t:0,phase:'boarding',won:false,scared:false,stage:0,clack:0};
+    ride={id,t:0,phase:'boarding',realmPhase:'boarding',realmStage:0,realmU:0,won:false,scared:false,stage:0,clack:0,left:0,whistled:false,curtainIn:false};
+    inNightmareRealm=false;
     player.x=31.7;player.y=11.5;player.a=-Math.PI/2;player.pitch=.04;player.eye=.68;
     tone(660,.5,'sine',.12,440);
-    setRideHud('🚂 Посадка пассажиров! Отправление через <b>4с</b> · <b>Esc/E</b> — сойти.');
+    setRideHud('🚂 Посадка пассажиров (<b>8с</b>)! Ждём попутчиков · <b>Esc/E</b> — сойти.');
     log('🚂 '+esc(player.name)+' сел в вагон «Призрачного поезда»!',1);
   }
   creak();
 }
 function exitRide(){
   if(!ride)return;
-  if(mp)sendPark("off");const id=ride.id;const keepPrize=ride.won&&!ride.rewardOpen;ride=null;haunt=null;if(keepPrize)winBear();
+  if(mp)sendPark("off");const id=ride.id;const keepPrize=ride.won&&!ride.rewardOpen;ride=null;haunt=null;inNightmareRealm=false;if(keepPrize)winBear();
   rideExitBtn.style.display='none';rideHud.style.display='none';
   player.eye=.5;player.pitch=0;
   if(id==='fish'){document.body.classList.remove('fishing');player.x=pondX;player.y=pondZ+2.27;player.a=-Math.PI/2;player.pitch=.05}
@@ -1512,24 +1530,40 @@ function updateRide(dt,now){
         else if(!ride.won){ride.phase='aim';ride.scared=false;ride.t=0;}}}
   }else if(ride.id==='train'){
     ride.t=ride.since?Math.max(0,netTime()-ride.since):ride.t+dt;
-    let q=trainPos(ride);
-    if(ride.t<4){player.x=q.x;player.y=q.y;player.eye=.68;
-      let left=Math.max(1,Math.ceil(4-ride.t));
-      if(left!==ride.left){ride.left=left;tone(660,.35,'sine',.1,440);
-        setRideHud('🚂 Посадка пассажиров! Отправление через <b>'+left+'с</b> · <b>Esc/E</b> — сойти.');}}
-    else if(ride.t<TRAIN_DUR-4){
-      player.x=q.x;player.y=q.y;player.a=q.a;player.eye=.68+.015*Math.sin(ride.t*14);
-      let step=Math.floor(ride.t*1.65);
-      if(step!==ride.clack){ride.clack=step;knock();}
-      if(q.u>.18&&ride.stage<1){ride.stage=1;setRideHud('🕸️ Сквозь бахрому в темноту Туннеля Забвения…');creak();}
-      if(q.u>.42&&ride.stage<2){ride.stage=2;jumpscare('clown');
+    let q=trainPos(ride);ride.phase=q.phase;ride.realmU=q.realmU;
+    const clack=(rate)=>{let step=Math.floor(q.el*rate);if(step!==ride.clack){ride.clack=step;knock()}};
+    if(q.phase==='boarding'){inNightmareRealm=false;player.x=q.x;player.y=q.y;player.eye=.68;
+      let left=Math.max(1,Math.ceil(q.countdown)),n=1+[...others.values()].filter(p=>p.ride==='train').length;
+      if(left!==ride.left){ride.left=left;if(left<=3)tone(660,.35,'sine',.1,440);
+        setRideHud('🚂 Посадка (<b>'+n+'/4</b>) · отправление через <b>'+left+'с</b> · <b>Esc/E</b> — сойти.');}}
+    else if(q.phase==='approach'){inNightmareRealm=false;
+      if(!ride.whistled){ride.whistled=true;tone(392,.9,'sawtooth',.07,784);
+        setRideHud('🚂 Поезд тронулся! Впереди — бахрома Туннеля Забвения…');}
+      player.x=q.x;player.y=q.y;player.a=q.a;player.eye=.68+.015*Math.sin(q.el*14);clack(1.65);
+      if(q.th>=Math.PI*1.5&&!ride.curtainIn){ride.curtainIn=true;creak();
+        setRideHud('🕸️ Сквозь бахрому в темноту…');}}
+    else if(q.phase==='nightmare'){
+      if(ride.realmPhase!=='nightmare'){ride.realmPhase='nightmare';inNightmareRealm=true;
+        player.a=Math.PI/2;player.pitch=.04;shakeUntil=now+650;creak();scream();
+        setRideHud('🩸 <b>КУДА НАС ЗАНЕСЛО?!</b>');}
+      player.x=q.x;player.y=q.y;player.eye=.7+.025*Math.sin(q.el*18);clack(2.1);
+      if(q.realmU>=.15&&ride.realmStage<1){ride.realmStage=1;scream();shakeUntil=now+700;bloodUntil=now+12000;
         setRideHud('😱 <b>МЯСНИК БРОСИЛСЯ НА ВАГОН!</b>');}
-      if(q.u>.68&&ride.stage<3){ride.stage=3;rawr();jumpscare('clown');
-        setRideHud('💀 <b>ДЕМОН РЕЛЬС НА ПУТЯХ!!</b>');}
-      if(q.u>.9&&ride.stage<4){ride.stage=4;tone(392,.9,'sawtooth',.06,196);
-        setRideHud('🚂 Поезд выехал как ни в чём не бывало…');}
-    }else if(!ride.rewardOpen){ride.won=true;ride.rewardOpen=true;
-      setRideHud('🩸 Ты выжил в Туннеле Забвения — забери приз!');winBear();}
+      else if(q.realmU>=.46&&ride.realmStage<2){ride.realmStage=2;rawr();shakeUntil=now+800;bloodUntil=now+14000;
+        if(ws?.readyState===1)ws.send(JSON.stringify({type:'scream'}));
+        setRideHud('🩸 <b>КРОВАВЫЙ ФОНТАН! ОНО ПРЯМО ЗДЕСЬ!</b>');}
+      else if(q.realmU>=.74&&ride.realmStage<3){ride.realmStage=3;scream();
+        setTimeout(()=>{if(ride?.id==='train')rawr()},140);shakeUntil=now+900;bloodUntil=now+16000;
+        if(ws?.readyState===1)ws.send(JSON.stringify({type:'scream'}));
+        setRideHud('💀 <b>ДЕМОН РЕЛЬС НА ПУТЯХ!!</b>');}}
+    else if(q.phase==='return'){
+      if(ride.realmPhase!=='return'){ride.realmPhase='return';inNightmareRealm=false;bloodUntil=now+16000;
+        creak();tone(392,.9,'sawtooth',.06,196);player.pitch=.02;
+        setRideHud('🩸 <b>Поезд выехал как ни в чём не бывало… а ты весь в крови!</b>');
+        log('🩸 '+esc(player.name)+' выехал из Туннеля Забвения весь в крови!',1);}
+      player.x=q.x;player.y=q.y;player.a=q.a;player.eye=.68+.012*Math.sin(q.el*12);clack(1.45);}
+    else if(q.phase==='arrived'&&!ride.rewardOpen){ride.won=true;ride.rewardOpen=true;inNightmareRealm=false;
+      exitRide();winBear();tell('🩸 Ты выжил в Туннеле Забвения и сошёл на платформу весь в крови!');}
   }
 }
 function triggerFortune(){let r=ride;if(!r||r.id!=='fortune'||r.phase!=='ready'||!panel.hidden)return;
@@ -1757,7 +1791,7 @@ document.getElementById('startBtn').onclick=()=>{
   document.getElementById('soundBtn').textContent='🔊';
   connect();
   log('🎡 Добро пожаловать в парк, '+esc(player.name)+'! Аттракционы бесплатные — подходи и жми E.',1);
-  log('Рыбалка между колесом и каруселью. 🦆 Тир слева внизу, 🎠 карусель справа вверху, 🎡 колесо слева вверху, 😱 комната страха справа внизу, 🚂 поезд на востоке, 🔮 шатёр на юге, 🔨 молот на юго-востоке.',1);
+  log('Рыбалка между колесом и каруселью. 🦆 Тир слева внизу, 🎠 карусель справа вверху, 🎡 колесо слева вверху, 😱 комната страха справа внизу, 🚂 поезд на востоке, 🔮 шатёр на юге, 🕷️ большой шатёр пауков на юге, 🔨 молот на юго-востоке.',1);
   log('🎙️ Голосовой чат — кнопка справа: близко слышно громко, далеко не слышно.',1);
   updateVoiceUI();
 };
@@ -2417,25 +2451,9 @@ function horror(t){
  }
  else if(m.id==='carousel'){mask.position.set(24.5+cos(ride.angle+.64)*1.76,.71+rise*.82,5.5+sin(ride.angle+.64)*1.76);mask.rotation.y=pi-ride.angle-.32}
  else{mask.position.set(m.x,.18+rise*.91,m.z);mask.rotation.y=-pi/2-m.a}}}
- // The first junction runs across z=21..22. The walker stays behind
- // the left jamb (x=25,z=21) and withdraws once per approach.
+ // В начале комнаты монстра спереди НЕТ: детализированный монстр появляется
+ // только в отражении зеркала, за спиной персонажа (см. reflect()).
  let x=player.x,z=player.y,u=player.a;
- if(z<17.3||x<20||x>28){seenCorner=false;retreat=-1}
- if(!seenCorner&&z>=17.3&&z<20.86&&Math.abs(x-24.5)<.95)seenCorner=true;
- if(seenCorner&&!ride&&x>23&&x<26&&z>=18.0&&z<21.5){
-  if(retreat<0&&(z>=20.49||Math.abs(x-24.5)>1.35)){
-   retreat=t;
-   spatial(-.87,false);
-   setTimeout(()=>{if(inMaze)spatial(-.98,false)},160)
-  }
-  let back=retreat<0?0:T.MathUtils.smoothstep(t,retreat,retreat+.29);
-  if(back<1){
-   shadow.visible=true;
-   shadow.rotation.y=pi/2;
-   shadow.scale.set(.90,.91,1);
-   shadow.position.set(25.01+back*2.12+.043*sin(t*2.3),.006,21.46);
-  }
- }
  for(let a of otherCorners){
   if(!inMaze){a.start=0;a.done=false;continue}
   let l=a.z-z;
@@ -2571,8 +2589,150 @@ const trainDemon=monster({x:39.9,y:0,z:11.5,ry:-pi/2,s:1.18,skin:0x9b8a7a,cloak:
 // --- тень-монстр лабиринта (детализированная, вместо плоской тени) ---
 const mazeMon=monster({x:25,y:0,z:21.46,s:1.28,skin:0x6f6258,cloak:0x050308,eye:0xffee88});
 mazeMon.visible=false;
+
+// --- 🩸 Кошмарная локация поезда: отдельная локация, куда поезд ТЕЛЕПОРТИРУЕТ ---
+// Как в проекте прошлой пачки: коридор в точке (120,120), 26 м прямых рельс,
+// бахрома на входе/выходе, рёбра, черепа, лужи и фонтаны крови, 3 монстра в засаде.
+const nightmareRealm=group(120,0,120);
+box(0,-.1,15,7.2,.2,40,0x0b0509);box(0,3.8,15,7.2,.2,40,0x0b0509);
+for(let sd of[-1,1])box(sd*3.45,1.9,15,.3,4,40,0x0b0509);
+for(let z=-3;z<=33;z+=.55)box(0,.025,z,.84,.045,.13,0x26120e);
+for(let sd of[-1,1])rod([sd*.26,.06,-3],[sd*.26,.06,33],.024,0x64748b);
+for(let i=0;i<9;i++){let rz=2+i*3.3;
+ for(let sd of[-1,1]){box(sd*2.55,1.9,rz,.36,3.8,.36,0x3d060f);
+  rod([sd*2.55,3.1,rz],[sd*1.25,2.55,rz],.075,0xdccbb4);
+  rod([sd*1.32,0,rz+1.1],[sd*1.32,1.18,rz+1.1],.028,0x26120e);
+  ball(sd*1.32,1.3,rz+1.1,.14,.16,.14,0xdccbb4);
+  ball(sd*.07,1.34,rz+1.22,.025,.03,.02,0xff1e2d,2.2);ball(sd*1.39,1.34,rz+1.22,.025,.03,.02,0xff1e2d,2.2)}
+ ball((i%2?1:-1)*1.15,.018,rz+.6,.72+(i%3)*.2,.025,.72+(i%3)*.2,0x6f000d,.55)}
+for(let lz of[5,13,21])lamp(0,2.95,lz,0xff1122,.09,2.4);
+for(let lz=1;lz<26;lz+=3)for(let sd of[-1,1])lamp(sd*3.15,2.25,lz,red,.045,1.2);
+const realmCurtains=[];
+for(let cz of[.2,26.5])for(let f=0;f<13;f++){
+ const pivot=group(-.88+f/12*1.76,2.1,cz,nightmareRealm),len=1.72+(f%3)*.08;
+ box(0,-len/2,0,.12,len,.025,f%2?0x4f0410:0x080306);realmCurtains.push({pivot,cz:120+cz,i:f})}
+nightmareRealm.visible=false;
+const realmMonsters=[
+ monster({x:118.05,y:0,z:127.2,ry:2.21,s:1.18,skin:0x9b8a7a,cloak:0x2a0208,eye:0xff2233}),
+ monster({x:121.95,y:0,z:134.5,ry:-2.21,s:1.26,skin:0x8a7460,cloak:0x12060d,eye:0xffee88}),
+ monster({x:120,y:0,z:142.8,ry:pi,s:1.58,skin:0xd6c4a4,cloak:0x30060d,eye:0xff2233})];
+realmMonsters.forEach(m=>m.visible=false);
+const bloodGeo=new T.BufferGeometry(),bloodPos=new Float32Array(180*3);
+for(let i=0;i<180;i++)bloodPos[i*3+1]=-10;
+bloodGeo.setAttribute('position',new T.BufferAttribute(bloodPos,3));
+const bloodPoints=new T.Points(bloodGeo,new T.PointsMaterial({color:0xcc0014,size:.075,transparent:true,opacity:.92,depthWrite:false}));
+bloodPoints.frustumCulled=false;bloodPoints.visible=false;scene.add(bloodPoints);
+let bloodDrops=[],lastBloodT=0,lastRealmU=0,bloodTick=-1;
+function spawnBlood(x,y,z,n=14,spread=2.2){
+ for(let i=0;i<n;i++){if(bloodDrops.length>=170)bloodDrops.shift();
+  bloodDrops.push({x,y,z,vx:(rnd()-.5)*spread,vy:3.6+rnd()*4.2,vz:(rnd()-.5)*spread,life:0,max:.75+rnd()*.45})}}
+function updateBlood(t){
+ let dt=Math.min(.05,Math.max(0,t-lastBloodT));lastBloodT=t;
+ bloodDrops=bloodDrops.filter(d=>(d.life+=dt)<d.max&&d.y>-.1);
+ bloodDrops.forEach((d,i)=>{d.vy-=12.5*dt;d.x+=d.vx*dt;d.y+=d.vy*dt;d.z+=d.vz*dt;
+  bloodPos.set([d.x,d.y,d.z],i*3)});
+ for(let i=bloodDrops.length;i<180;i++)bloodPos[i*3+1]=-10;
+ bloodGeo.attributes.position.needsUpdate=true;
+}
+
+// --- 🕷️ Большой шатёр пауков: вход через бахрому, внутри «НЕ СМОТРИ ВВЕРХ» ---
+const spiderTent=group(SPIDER_TENT.x,0,SPIDER_TENT.y);
+shape(cyl,0,.02,0,2.32,.04,2.32,0x1d1026);
+for(let k=0;k<24;k++){if(k===11||k===12)continue; // проём входа на севере, там бахрома
+ shape(new T.CylinderGeometry(SPIDER_TENT.r,SPIDER_TENT.r,1.62,2,1,true,k*pi/12,pi/12),
+  0,.81,0,1,1,1,k%2?0x3a1c5c:0x932838)}
+for(let y of[.09,1.44,1.56])hoop(0,y,0,SPIDER_TENT.r+.01,.022,brass);
+roof(0,2.32,0,2.62,1.55);
+rod([0,0,0],[0,3.02,0],.045,0x341e20);
+lamp(0,2.52,0,red,.07,1.7);
+for(let i=0;i<8;i++){let u=i*tau/8;rod([0,2.72,0],[cos(u)*2.05,1.78,sin(u)*2.05],.006,0xd8d2c4)}
+hoop(0,2.38,0,1.05,.007,0xd8d2c4);hoop(0,2.08,0,1.62,.007,0xd8d2c4);
+box(-1.72,.34,1.35,.62,.68,.5,0x341e20);box(1.78,.28,1.2,.55,.56,.48,0x2a1544);
+ball(-1.72,.78,1.35,.2,.16,.2,0x6f000d,.5);ball(1.78,.66,1.2,.16,.13,.16,0x6f000d,.5);
+sign('ШАТЁР ПАУКОВ',SPIDER_TENT.x,1.82,SPIDER_TENT.y-2.58,2.25,.4,'#c77dff',true);
+sign('НЕ СМОТРИ ВВЕРХ',SPIDER_TENT.x,1.3,SPIDER_TENT.y+1.92,2.35,.44,'#ff5964',true);
+const spiderFringe=[];
+for(let f=0;f<11;f++){
+ const pivot=group(SPIDER_TENT.x-.55+f*.11,1.58,SPIDER_TENT.y-2.34),len=1.28+(f%3)*.07;
+ box(0,-len/2,0,.1,len,.025,f%2?0x4f0410:0x17101f);spiderFringe.push({pivot,i:f})}
+function makeSpider(s){
+ const g=group();g.scale.setScalar(s);
+ ball(0,0,-.08,.075,.06,.095,0x17101f,1.15);
+ ball(0,.015,.055,.048,.042,.05,0x241426,1.15);
+ ball(0,.04,-.085,.034,.018,.05,red,1.55);
+ for(let sd of[-1,1]){
+  ball(sd*.018,.028,.1,.009,.011,.006,0xff2233,2.5);
+  for(let i=0;i<4;i++){let z=.055-i*.045;
+   rod([sd*.04,0,z],[sd*(.13+i*.018),.075,z+(i-1.5)*.035],.011,0x17101f);
+   rod([sd*(.13+i*.018),.075,z+(i-1.5)*.035],[sd*(.22+i*.02),.14,z+(i-1.5)*.075],.008,0x241426)}}
+ return g}
+const spiders=[];
+for(let i=0;i<22;i++){
+ let u=rnd()*tau,rr=.35+1.55*Math.sqrt(rnd()),ax=SPIDER_TENT.x+cos(u)*rr,az=SPIDER_TENT.y+sin(u)*rr;
+ let ay=3.0-rr*.55,s=.85+rnd()*.75,g=makeSpider(s);
+ let thread=new T.Mesh(new T.CylinderGeometry(.006,.006,1,5),
+  new T.MeshBasicMaterial({color:0xd8d2c4,transparent:true,opacity:.55}));
+ thread.frustumCulled=false;scene.add(thread);
+ let oa=rnd()*tau,od=.18+rnd()*.58;
+ spiders.push({g,thread,s,ax,ay,az,ox:cos(oa)*od,oz:sin(oa)*od,delay:rnd()*.45,
+  dur:.65+rnd()*.3,home:i<8,landY:i<7?.82:.1,phase:rnd()*tau})}
+const spiderState={mode:'idle',armed:true,lookSince:0,fallStart:0,landedAt:0,returnStart:0,
+ target:{x:SPIDER_TENT.x,z:SPIDER_TENT.y},screamed:false};
+function spiderAnim(t){
+ const inside=started&&!ride&&Math.hypot(player.x-SPIDER_TENT.x,player.y-SPIDER_TENT.y)<2.05;
+ const nearEntrance=Math.hypot(player.x-SPIDER_TENT.x,player.y-(SPIDER_TENT.y-2.35));
+ spiderFringe.forEach(({pivot,i})=>{
+  let push=Math.exp(-nearEntrance*nearEntrance/.2)*(player.y<SPIDER_TENT.y-2.35?-.85:.85);
+  pivot.rotation.x=push+.07*sin(t*2.4+i*1.3)});
+ if(!inside&&Math.hypot(player.x-SPIDER_TENT.x,player.y-SPIDER_TENT.y)>3.1&&spiderState.mode!=='idle'){
+  spiderState.mode='idle';spiderState.armed=true;spiderState.lookSince=0;spiderState.screamed=false}
+ if(spiderState.mode==='idle'){
+  if(inside&&spiderState.armed&&player.pitch>.38){
+   if(!spiderState.lookSince)spiderState.lookSince=t;
+   if(t-spiderState.lookSince>.28){spiderState.mode='fall';spiderState.fallStart=t;
+    spiderState.target={x:player.x,z:player.y};spiderState.screamed=false;
+    noise(.25,.32,2400);tell('🕷️ ПАУКИ СЫПЛЮТСЯ С ПОТОЛКА!')}}
+  else spiderState.lookSince=0;
+  if(!spiderState.armed&&(player.pitch<.15||!inside))spiderState.armed=true;
+ }else if(spiderState.mode==='fall'){
+  if(t-spiderState.fallStart>1.25){spiderState.mode='landed';spiderState.landedAt=t}
+ }else if(spiderState.mode==='landed'){
+  if(t-spiderState.landedAt>4.5){spiderState.mode='return';spiderState.returnStart=t}
+ }else if(spiderState.mode==='return'&&t-spiderState.returnStart>2){
+  spiderState.mode='idle';spiderState.armed=false;spiderState.lookSince=0}
+ spiders.forEach((sp,i)=>{
+  let x=sp.ax+.018*sin(t*1.7+sp.phase),y=sp.ay-.16*sp.s,z=sp.az+.018*cos(t*1.4+sp.phase);
+  sp.g.rotation.set(.06*sin(t*2+sp.phase),sp.phase,.06*cos(t*1.8+sp.phase));
+  if(spiderState.mode==='fall'||spiderState.mode==='landed'||spiderState.mode==='return'){
+   let tx=(sp.home&&spiderState.mode==='fall'?player.x:spiderState.target.x)+sp.ox;
+   let tz=(sp.home&&spiderState.mode==='fall'?player.y:spiderState.target.z)+sp.oz;
+   let p=spiderState.mode==='fall'?Math.min(1,Math.max(0,(t-spiderState.fallStart-sp.delay)/sp.dur)):1;
+   x=sp.ax+(tx-sp.ax)*p;z=sp.az+(tz-sp.az)*p;
+   y=(sp.ay-.16*sp.s)+(sp.landY-(sp.ay-.16*sp.s))*p*p;
+   sp.g.rotation.set(pi*p,sp.phase+t*(1-p)*3,.5*sin(t*9+sp.phase)*(1-p));
+   if(p>=1&&!spiderState.screamed){spiderState.screamed=true;scream();rawr();
+    shakeUntil=performance.now()+750;tell('🕷️ ОНИ УПАЛИ ПРЯМО НА ТЕБЯ!')}
+   if(spiderState.mode==='landed'){
+    let crawl=Math.min(1,(t-spiderState.landedAt)/1.4);
+    y=sp.landY+(.1-sp.landY)*crawl;
+    x=tx+sp.ox*crawl*.8+.025*sin(t*11+sp.phase);
+    z=tz+sp.oz*crawl*.8+.025*cos(t*10+sp.phase);
+    sp.g.rotation.set(pi,Math.atan2(sp.ox,sp.oz),.08*sin(t*13+sp.phase))}
+   if(spiderState.mode==='return'){
+    let rp=Math.min(1,(t-spiderState.returnStart)/2);
+    x=tx+(sp.ax-tx)*rp;z=tz+(sp.az-tz)*rp;
+    y=.1+((sp.ay-.16*sp.s)-.1)*rp+sin(rp*pi)*.25;
+    sp.g.rotation.set(pi*(1-rp),sp.phase,.1*sin(t*8+sp.phase))}}
+  sp.g.position.set(x,y,z);
+  let len=Math.max(.03,sp.ay-y);
+  sp.thread.visible=spiderState.mode!=='landed';
+  sp.thread.position.set((sp.ax+x)/2,(sp.ay+y)/2,(sp.az+z)/2);
+  sp.thread.scale.set(1,len,1);
+  sp.thread.quaternion.setFromUnitVectors(Y,new V(x-sp.ax,y-sp.ay,z-sp.az).normalize())});
+}
+
 function monsterAnim(t){
- for(const m of[fortuneMon,hammerMon,trainDemon,mazeMon]){
+ for(const m of[fortuneMon,hammerMon,trainDemon,mazeMon,...realmMonsters]){
   m.userData.head.rotation.z=.14*sin(t*1.7+m.position.x);
   m.userData.head.rotation.x=.1*sin(t*2.3+m.position.z);
   m.userData.arms.forEach((a,i)=>a.rotation.x=.16*sin(t*1.9+i*pi+m.position.x));}
@@ -2584,19 +2744,49 @@ function monsterAnim(t){
  let hw=ride?.id==='hammer'&&ride.won?1:0;
  hammerMon.scale.setScalar(.62+hw*.3+.03*sin(t*2.6));
  hammerPuck.position.y=.3+(ride?.id==='hammer'?(ride.phase==='swing'?ride.lastPower:ride.power)*2.25:.06+.03*sin(t*2));
- // поезд едет по овалу; демон бросается из туннеля
+ // Поезд: по овалу в парке, а в фазе nightmare ТЕЛЕПОРТИРУЕТСЯ в кошмарную
+ // локацию (120,120) и едет прямым коридором, как в проекте прошлой пачки.
  let tr=syncRide('train')||(ride?.id==='train'?ride:null);
- let base=tr?trainPos(tr):{th:pi,u:0};
- trainCars.forEach((car,i)=>{let th=base.th-i*.34;
-  car.position.set(35.5+cos(th)*3.8,0,11.5+sin(th)*4.6);
-  car.rotation.y=-Math.atan2(cos(th)*4.6,-sin(th)*3.8);});
- let dl=ride?.id==='train'&&ride.stage>=2&&ride.stage<4?1:0;
- trainDemon.position.x=39.9-dl*1.15; trainDemon.scale.setScalar(1.18+dl*.22);
- trainDemon.visible=dl>0||Math.hypot(player.x-39.9,player.y-11.5)<5;
- // тень-монстр следует за плоской тенью в лабиринте
- mazeMon.visible=shadow.visible;
- if(shadow.visible){mazeMon.position.set(shadow.position.x,0,shadow.position.z);
-  mazeMon.rotation.y=shadow.rotation.y+pi/2;}
+ let base=tr?trainPos(tr):{th:pi,phase:'boarding',realmU:0};
+ let localQ=ride?.id==='train'?trainPos(ride):null;
+ nightmareRealm.visible=inNightmareRealm;
+ realmMonsters.forEach(m=>m.visible=inNightmareRealm);
+ bloodPoints.visible=inNightmareRealm;
+ if(inNightmareRealm&&localQ){
+  let zNow=120+localQ.realmU*26;
+  trainCars.forEach((car,i)=>{car.position.set(120,0,zNow+(1-i)*1.35);car.rotation.y=-pi/2});
+  realmCurtains.forEach(({pivot,cz,i})=>{
+   let dz=zNow+1.35-cz,hit=dz>-.7&&dz<2.9?sin(Math.min(1,Math.max(0,(dz+.7)/1.4))*pi):0;
+   pivot.rotation.x=-hit*1.15+.06*sin(t*3+i)});
+  let p1=Math.min(1,Math.max(0,(localQ.realmU-.12)/.14));
+  realmMonsters[0].position.set(118.05+p1*1.18,.12*sin(t*16)*p1,127.2);
+  let p2=Math.min(1,Math.max(0,(localQ.realmU-.42)/.14));
+  realmMonsters[1].position.set(121.95-p2*1.22,.15*sin(t*18)*p2,134.5);
+  let p3=Math.min(1,Math.max(0,(localQ.realmU-.7)/.16));
+  realmMonsters[2].position.set(.08*sin(t*22),0,142.8-p3*2.1);
+  let tick=Math.floor(localQ.realmU*22);
+  if(tick!==bloodTick){bloodTick=tick;let gz=120+Math.min(26,localQ.realmU*26+3.2);
+   spawnBlood(118.85,.1,gz,10,1.8);spawnBlood(121.15,.1,gz,10,1.8)}
+  if(lastRealmU<.15&&localQ.realmU>=.15)spawnBlood(119.6,.7,127.2,24,3.2);
+  if(lastRealmU<.46&&localQ.realmU>=.46)spawnBlood(120.4,.85,134.5,28,3.6);
+  if(lastRealmU<.74&&localQ.realmU>=.74)spawnBlood(120,.95,141.5,36,4.2);
+  lastRealmU=localQ.realmU;
+ }else{
+  trainCars.forEach((car,i)=>{let th=base.th+(1-i)*.34;
+   car.position.set(35.5+cos(th)*3.8,0,11.5+sin(th)*4.6);
+   car.rotation.y=-Math.atan2(cos(th)*4.6,-sin(th)*3.8);});
+  realmMonsters[0].position.set(118.05,0,127.2);
+  realmMonsters[1].position.set(121.95,0,134.5);
+  realmMonsters[2].position.set(120,0,142.8);
+  lastRealmU=0;bloodTick=-1;
+ }
+ updateBlood(t);
+ trainDemon.position.x=39.9;trainDemon.scale.setScalar(1.18);
+ trainDemon.visible=Math.hypot(player.x-39.9,player.y-11.5)<5;
+ // Детализированный монстр лабиринта виден ТОЛЬКО в отражении зеркала:
+ // reflect() включает его лишь на время рендера зеркальной текстуры.
+ mazeMon.visible=false;
+ spiderAnim(t);
 }
 
 // Fishing pavilion and moving toy fish.
@@ -2871,6 +3061,7 @@ const mirrors=[[24.5,23.955],[18.5,23.955]].map(([x,z])=>{
  finish(all.pop());return {target,mirror,x,z,last:-100}
 });
 let mirrorToy=-2,selfStep=0;
+const mirrorHaunt={armed:true,start:0,lastLook:0,cool:0,scared:false};
 function reflect(now){
  let toyNow=bag.length?bag[0]:-1;if(toyNow!==mirrorToy){mirrorToy=toyNow;for(let m of mirrors)m.last=-100}
  if(ride||(!inMaze&&Math.hypot(player.x-24.5,player.y-18)>2.6))return;
@@ -2886,8 +3077,34 @@ function reflect(now){
   reflectionSelf.toyMeshes.forEach((q,i)=>q.visible=bag.length&&bag[0]===i);
   reflectionSelf.legs[0].rotation.x=selfStep*.62;reflectionSelf.legs[1].rotation.x=-selfStep*.62;
   self.position.set(player.x,hop,player.y);self.rotation.y=pi/2-player.a;self.scale.y=1-crouch*.39;self.visible=true;
+  // Монстр за спиной — ТОЛЬКО в отражении: включается лишь для рендера
+  // зеркальной текстуры и выключается до основного кадра, поэтому в самой
+  // комнате его нет и обернувшись его не увидеть. Пока смотришь в зеркало,
+  // он приближается из-за плеча отражения и в конце бросается на зеркало.
+  let showMirrorMon=false;
+  const looking=inMaze&&d>.45&&d<3.4&&Math.abs(dx)<1.05&&dir.value.z>.48;
+  if(looking&&mirrorHaunt.armed&&now>mirrorHaunt.cool){
+   if(!mirrorHaunt.start||now-mirrorHaunt.lastLook>700){mirrorHaunt.start=now;mirrorHaunt.scared=false}
+   mirrorHaunt.lastLook=now;
+   let k=(now-mirrorHaunt.start)/3400;
+   if(k>1.12){mirrorHaunt.armed=false;mirrorHaunt.start=0;mirrorHaunt.cool=now+14000}
+   else{
+    showMirrorMon=true;
+    let approach=Math.min(1,k),lunge=Math.max(0,k-1)/.12;
+    let dist=1.75-1.27*Math.pow(approach,1.35)-.16*lunge;
+    let bx=player.x-x,bz=player.y-z,bl=Math.hypot(bx,bz)||1;bx/=bl;bz/=bl;
+    let side=.32*(1-approach*.45);
+    mazeMon.position.set(player.x+bx*dist-bz*side,0,player.y+bz*dist+bx*side);
+    mazeMon.rotation.y=Math.atan2(x-mazeMon.position.x,z-mazeMon.position.z);
+    mazeMon.scale.setScalar(.92+.26*approach+.3*lunge);
+    if(k>=1&&!mirrorHaunt.scared){mirrorHaunt.scared=true;scream();rawr();
+     shakeUntil=now+700;tell('😱 ОН ПРЯМО ЗА ТОБОЙ!')}
+   }
+  }else if(now>mirrorHaunt.cool&&(!inMaze||d>4.2))mirrorHaunt.armed=true;
+  mazeMon.visible=showMirrorMon;
   const saved=torch.value;torch.value=.1;
-  r.setRenderTarget(target);r.render(scene,c);r.setRenderTarget(null);
+  try{r.setRenderTarget(target);r.render(scene,c)}finally{
+   r.setRenderTarget(null);mazeMon.visible=false}
   torch.value=saved;self.visible=false;for(let item of mirrors)item.mirror.visible=true;
   break
  }
@@ -2914,17 +3131,19 @@ v.legs[0].rotation.x=step*.62;v.legs[1].rotation.x=-step*.62;
 if(!seated)v.o.position.y+=Math.abs(Math.cos(walk.phase))*.022*walk.swing;v.toyMeshes.forEach((q,i)=>q.visible=p.toy===i);let name=(voicePeers.get(id)?.speaking?'● ':'')+p.name;if(name!==v.name){v.name=name;let c=v.tag.getContext('2d');c.clearRect(0,0,384,64);c.fillStyle='#061320bb';c.fillRect(0,0,384,64);c.fillStyle='#fff4c9';c.font='bold 36px sans-serif';c.textAlign='center';c.fillText(name,192,46,367);v.map.needsUpdate=true}}
 for(let [id,v] of people)if(!others.has(id)){disposePerson(v.o);v.label.material.dispose();v.map.dispose();people.delete(id)}
 cam.rotation.order='YXZ';
-if(started){cam.position.set(player.x,player.eye+.34,player.y);cam.rotation.set(player.pitch,-player.a-pi/2,0,'YXZ')}
+if(started){cam.position.set(player.x,player.eye+.34,player.y);cam.rotation.set(player.pitch,-player.a-pi/2,now<shakeUntil?.035*sin(now*.09):0,'YXZ')}
 else{cam.position.set(7.5+.18*sin(t*.25),1.02,16.7);cam.rotation.set(.21,cam.aspect<.87?.18:.52,0,'YXZ')}
 if(ride?.id==='fish'){
  let extra=Math.max(0,1.24/cam.aspect-1);
  cam.position.set(pondX,(3.98+extra*1.52)*.76,pondZ+(2.79+extra*1.09)*.76);
  cam.rotation.set(-.838,0,0,'YXZ')
 }
-fishDraw(t);spinHorses(t,horseRide);horror(t);monsterAnim(t);cam.fov=shooting?Math.max(69,Math.min(112,2*Math.atan(.64/cam.aspect)*180/pi)):64;cam.updateProjectionMatrix();cam.getWorldDirection(dir.value);sky.position.copy(cam.position);reflect(now);r.render(scene,cam);
+fishDraw(t);spinHorses(t,horseRide);horror(t);monsterAnim(t);cam.fov=shooting?Math.max(69,Math.min(112,2*Math.atan(.64/cam.aspect)*180/pi)):64;cam.updateProjectionMatrix();cam.getWorldDirection(dir.value);sky.position.copy(cam.position);sky.visible=!inNightmareRealm;reflect(now);r.render(scene,cam);
 ctx.clearRect(0,0,W,H);
 if(shooting)drawRideForeground(now);
 if(inMaze){let g=ctx.createRadialGradient(W/2,H/2,55,W/2,H/2,430);g.addColorStop(0,'#0001');g.addColorStop(1,'#000e');ctx.fillStyle=g;ctx.fillRect(0,0,W,H)}
+if(inNightmareRealm||now<bloodUntil){let g=ctx.createRadialGradient(W/2,H/2,60,W/2,H/2,500);
+ g.addColorStop(0,'#f000');g.addColorStop(.72,'#9003');g.addColorStop(1,'#600a');ctx.fillStyle=g;ctx.fillRect(0,0,W,H)}
 if(now<scareUntil)drawScareFace(scareFace)}
 draw.aim=d=>{let v=new V(d.x,.749+Math.round((d.row-.48)*5)*.30,24.15).project(cam);return v.z<1?{sx:(v.x+1)*W/2,sy:(1-v.y)*H/2}:null};
 return draw}
