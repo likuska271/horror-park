@@ -28,8 +28,8 @@ wss.on('connection',ws=>{
     let m;try{m=JSON.parse(raw);}catch(e){return;}
     if(m.type==='name'){p.name=String(m.name||p.name).slice(0,20);broadcast({type:'rename',id,name:p.name});}
     else if(m.type==='pos'){
-      p.x=+m.x||p.x;p.y=+m.y||p.y;p.angle=+m.angle||0;
-      broadcast({type:'pos',id,x:p.x,y:p.y,angle:p.angle},id);
+      p.x=+m.x||p.x;p.y=+m.y||p.y;p.angle=+m.angle||0;p.eye=+m.eye||.5;p.ride=m.ride||null;
+      broadcast({type:'pos',id,x:p.x,y:p.y,angle:p.angle,eye:p.eye,ride:p.ride},id);
     }
     else if(m.type==='chat'){
       const text=String(m.text||'').slice(0,200);if(!text)return;

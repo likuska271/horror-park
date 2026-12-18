@@ -18,9 +18,8 @@
 #start p{max-width:560px;line-height:1.6;color:#e5d4ff}
 #start input{padding:12px 16px;font-size:18px;border-radius:10px;border:2px solid #7b2d8b;background:#1a0b2e;color:#fff;text-align:center}
 .bigbtn{padding:14px 34px;font-size:20px;font-weight:700;border:0;border-radius:12px;background:#e63946;color:#fff;cursor:pointer;box-shadow:0 0 22px rgba(230,57,70,.6)}
-#overlay{position:fixed;inset:0;background:rgba(3,0,8,.88);display:none;flex-direction:column;align-items:center;justify-content:center;gap:10px;z-index:15;padding:12px}
-#overlay h2{color:#ffd166}#ovText{font-size:16px;text-align:center;max-width:640px;line-height:1.5}
-#ovCanvas{width:min(680px,96vw);aspect-ratio:8/5;background:#12051f;border:3px solid #7b2d8b;border-radius:12px;image-rendering:pixelated;touch-action:none}
+#rideExit{position:fixed;top:10px;right:76px;z-index:9;display:none;font-size:16px;font-weight:700;background:rgba(230,57,70,.9);color:#fff;border:2px solid #ffd166;border-radius:12px;padding:9px 14px;cursor:pointer}
+#rideHud{position:fixed;left:50%;bottom:16px;transform:translateX(-50%);z-index:8;display:none;max-width:92vw;text-align:center;font-size:17px;line-height:1.45}
 #bear{position:fixed;left:50%;bottom:-10px;transform:translateX(-50%);z-index:8;display:none;pointer-events:none;filter:drop-shadow(0 6px 14px rgba(0,0,0,.8))}
 #bear.scary{transform:translateX(-50%) scale(2.6);transition:transform .12s}
 #flash{position:fixed;inset:0;background:#fff;opacity:0;pointer-events:none;z-index:14}
@@ -29,14 +28,14 @@
 #actBtn{position:fixed;right:22px;bottom:132px;width:76px;height:76px;border-radius:50%;border:2px solid #ffd166;background:rgba(230,57,70,.75);color:#fff;font-size:26px;z-index:7;display:none}
 @media(pointer:coarse){#joy,#actBtn{display:block}#chat{bottom:250px;width:56vw}#chatLog{height:56px}}
 </style></head><body>
-<canvas id="game" width="480" height="270"></canvas>
+<canvas id="game" width="960" height="540"></canvas>
 <div id="hud" class="panel">🎡 <b>Парк-страшилка</b><br>WASD — ходить · мышь — смотреть (клик = захват)<br>E — аттракцион · F — фонарик · Enter — чат<br><span id="online">подключение…</span></div>
 <div id="prompt" class="panel"></div>
 <button id="soundBtn" title="Звук">🔇</button>
 <div id="chat" class="panel"><div id="chatLog"></div><input id="chatInput" placeholder="Написать друзьям… (Enter)" maxlength="200"></div>
 <div id="joy"><div id="joyKnob"></div></div><button id="actBtn">E</button>
-<canvas id="bear" width="220" height="190"></canvas><div id="flash"></div>
-<div id="overlay"><h2 id="ovTitle"></h2><canvas id="ovCanvas" width="640" height="400"></canvas><div id="ovText"></div><button class="bigbtn" id="ovClose">Выйти в парк</button></div>
+<canvas id="bear" width="440" height="380" style="width:220px;height:190px"></canvas><div id="flash"></div>
+<button id="rideExit">Сойти ✕ (Esc)</button><div id="rideHud" class="panel"></div>
 <div id="start"><h1>🎡 ПАРК-СТРАШИЛКА 😱</h1>
 <p>Ночной парк аттракционов. Гуляй с друзьями, всё бесплатно: тир с уточками, карусель, колесо обозрения и комната страха. Только не удивляйся, если кто-то вылезет из-под прилавка…</p>
 <input id="nameInput" placeholder="Твоё имя" maxlength="20">
@@ -45,7 +44,7 @@
 <script>
 "use strict";
 const cv=document.getElementById('game'),ctx=cv.getContext('2d');
-const W=480,H=270,FOV=Math.PI/3;
+const W=960,H=540,FOV=Math.PI/3;
 // ---------- карта парка 30x30 ----------
 const MW=30,MH=30,map=new Uint8Array(MW*MH);
 function set(x,y,v){if(x>=0&&y>=0&&x<MW&&y<MH)map[y*MW+x]=v;}
@@ -70,7 +69,8 @@ for(let i=2;i<MW-1;i+=2){decor.push({t:'lamp',x:i+.5,y:14.5});decor.push({t:'lam
 [[2.5,8.5],[8.5,2.5],[21.5,2.5],[27.5,8.5],[2.5,21.5],[8.5,27.5],[12.5,12.5],[17.5,17.5],[12.5,17.5],[17.5,12.5],[27.5,14.5],[2.5,14.5]]
  .forEach(p=>decor.push({t:'tree',x:p[0],y:p[1]}));
 decor.push({t:'tent',x:11.5,y:5.5},{t:'tent',x:18.5,y:24.5},{t:'tent',x:5.5,y:11.5});
-const player={x:14.5,y:16.5,a:-Math.PI/2,pitch:0,name:'Гость',color:'#ffd166'};
+const player={x:14.5,y:16.5,a:-Math.PI/2,pitch:0,eye:.5,name:'Гость',color:'#ffd166'};
+let ride=null; // катание ВНУТРИ парка: камера/позиция игрока реально едет на аттракционе
 let started=false,flashlight=false,inMaze=false,bearState=0,bearTimer=0;
 const keys={};let joyVec={x:0,y:0};
 // ---------- звук: синтез WebAudio ----------
@@ -122,7 +122,7 @@ function connect(){
     if(m.type==='welcome'){myId=m.id;m.players.forEach(p=>{if(p.id!==myId)others.set(p.id,p);});}
     else if(m.type==='join'){others.set(m.player.id,m.player);log('🎈 '+esc(m.player.name)+' зашёл в парк',1);}
     else if(m.type==='leave'){const p=others.get(m.id);if(p)log('👋 '+esc(p.name)+' ушёл',1);others.delete(m.id);}
-    else if(m.type==='pos'){const p=others.get(m.id);if(p){p.x=m.x;p.y=m.y;p.angle=m.angle;}}
+    else if(m.type==='pos'){const p=others.get(m.id);if(p){p.x=m.x;p.y=m.y;p.angle=m.angle;p.eye=m.eye;p.ride=m.ride;}}
     else if(m.type==='rename'){const p=others.get(m.id);if(p)p.name=m.name;}
     else if(m.type==='chat')log('<b>'+esc(m.name)+':</b> '+esc(m.text));
     else if(m.type==='scream')log('😱 '+esc(m.name)+' где-то закричал!',1);
@@ -130,7 +130,7 @@ function connect(){
   };
 }
 setInterval(()=>{if(ws&&ws.readyState===1&&started)
-  ws.send(JSON.stringify({type:'pos',x:player.x,y:player.y,angle:player.a}));},100);
+  ws.send(JSON.stringify({type:'pos',x:player.x,y:player.y,angle:player.a,eye:player.eye,ride:ride?ride.id:null}));},100);
 const chatInput=document.getElementById('chatInput');
 chatInput.addEventListener('keydown',e=>{e.stopPropagation();
   if(e.key==='Enter'){const t=chatInput.value.trim();chatInput.value='';chatInput.blur();
@@ -140,9 +140,12 @@ chatInput.addEventListener('keydown',e=>{e.stopPropagation();
 addEventListener('keydown',e=>{keys[e.code]=true;
   if(e.code==='Enter'&&started)chatInput.focus();
   if(e.code==='KeyF')flashlight=!flashlight;
-  if(e.code==='KeyE')tryInteract();});
+  if(e.code==='KeyE')tryInteract();
+  if(e.code==='Escape'&&ride)exitRide();});
 addEventListener('keyup',e=>keys[e.code]=false);
-cv.addEventListener('click',()=>{if(started&&matchMedia('(pointer:fine)').matches)cv.requestPointerLock();});
+cv.addEventListener('click',e=>{if(started&&matchMedia('(pointer:fine)').matches&&document.pointerLockElement!==cv)cv.requestPointerLock();});
+cv.addEventListener('mousedown',e=>{if(ride&&ride.id==='ducks')shoot(e);});
+cv.addEventListener('touchstart',e=>{if(ride&&ride.id==='ducks')shoot(e.touches[0]);},{passive:true});
 addEventListener('mousemove',e=>{if(document.pointerLockElement===cv){
   player.a+=e.movementX*.0026;
   player.pitch=Math.max(-.9,Math.min(.9,player.pitch-e.movementY*.0026));}});
@@ -177,7 +180,7 @@ function move(dt){
 }
 let mazeScareAt=0;
 function checkMazeScares(){
-  if(!inMaze||overlayOpen)return;
+  if(!inMaze||ride)return;
   const now=performance.now();
   const spots=[[21.5,21.5],[27.5,21.5],[24.5,25.5],[21.5,27.5]];
   for(const sp of spots){
@@ -195,46 +198,95 @@ function jumpscare(kind){scareFace=kind;scareUntil=performance.now()+750;scream(
   if(ws&&ws.readyState===1)ws.send(JSON.stringify({type:'scream'}));}
 function drawScareFace(kind){
   ctx.fillStyle='rgba(0,0,0,.55)';ctx.fillRect(0,0,W,H);
-  const cx=W/2,cy=H/2,s=110+Math.sin(performance.now()*.09)*8;
+  const cx=W/2,cy=H/2,s=H*.41+Math.sin(performance.now()*.09)*16;
   ctx.fillStyle=kind==='bear'?'#8a5a2b':'#f2ead8';
   ctx.beginPath();ctx.ellipse(cx,cy,s*.72,s,0,0,7);ctx.fill();
   if(kind==='bear'){[-1,1].forEach(d=>{ctx.beginPath();ctx.arc(cx+d*s*.62,cy-s*.82,s*.3,0,7);ctx.fill();});}
-  else{ctx.fillStyle='#e63946';ctx.beginPath();ctx.arc(cx,cy+8,17,0,7);ctx.fill();
-    ctx.fillStyle='#2a9d8f';[-1,1].forEach(d=>{ctx.beginPath();ctx.arc(cx+d*s*.78,cy-s*.55,26,0,7);ctx.fill();});}
-  ctx.fillStyle='#000';[-1,1].forEach(d=>{ctx.beginPath();ctx.ellipse(cx+d*s*.34,cy-s*.3,15,24,0,0,7);ctx.fill();
-    ctx.fillStyle='#e63946';ctx.beginPath();ctx.arc(cx+d*s*.34,cy-s*.3,5,0,7);ctx.fill();ctx.fillStyle='#000';});
+  else{ctx.fillStyle='#e63946';ctx.beginPath();ctx.arc(cx,cy+s*.07,s*.15,0,7);ctx.fill();
+    ctx.fillStyle='#2a9d8f';[-1,1].forEach(d=>{ctx.beginPath();ctx.arc(cx+d*s*.78,cy-s*.55,s*.24,0,7);ctx.fill();});}
+  ctx.fillStyle='#000';[-1,1].forEach(d=>{ctx.beginPath();ctx.ellipse(cx+d*s*.34,cy-s*.3,s*.14,s*.22,0,0,7);ctx.fill();
+    ctx.fillStyle='#e63946';ctx.beginPath();ctx.arc(cx+d*s*.34,cy-s*.3,s*.045,0,7);ctx.fill();ctx.fillStyle='#000';});
   ctx.beginPath();ctx.ellipse(cx,cy+s*.48,s*.42,s*.34,0,0,7);ctx.fill();
   ctx.fillStyle='#fff';
   for(let i=-3;i<=3;i++){ctx.beginPath();const tx=cx+i*s*.11;
-    ctx.moveTo(tx-7,cy+s*.2);ctx.lineTo(tx+7,cy+s*.2);ctx.lineTo(tx,cy+s*.48);ctx.fill();
-    ctx.beginPath();ctx.moveTo(tx-7,cy+s*.76);ctx.lineTo(tx+7,cy+s*.76);ctx.lineTo(tx,cy+s*.52);ctx.fill();}
+    ctx.moveTo(tx-s*.06,cy+s*.2);ctx.lineTo(tx+s*.06,cy+s*.2);ctx.lineTo(tx,cy+s*.48);ctx.fill();
+    ctx.beginPath();ctx.moveTo(tx-s*.06,cy+s*.76);ctx.lineTo(tx+s*.06,cy+s*.76);ctx.lineTo(tx,cy+s*.52);ctx.fill();}
 }
 // ---------- рендер: пиксельный raycaster ----------
-const zbuf=new Float32Array(W);
-function wallColor(type,side,dist,frac){
-  const shade=Math.max(.12,1-dist/16)*(side?.72:1);
-  let base=type===1?[74,32,96]:type===2?[26,92,52]:[58,20,24];
-  // кирпичи / полосы
-  if((frac*4)%1<.12)base=base.map(v=>v*.55);
-  return `rgb(${base[0]*shade|0},${base[1]*shade|0},${base[2]*shade|0})`;
+const zbuf=new Float32Array(W),wallTop=new Float32Array(W);
+const rgbCache=new Map();
+function rgbStr(r,g,b){const k=(r<<16)|(g<<8)|b;let v=rgbCache.get(k);
+  if(!v){if(rgbCache.size>8192)rgbCache.clear();v=`rgb(${r},${g},${b})`;rgbCache.set(k,v);}return v;}
+function hash2(a,b,c){let n=(a*374761393+b*668265263+(c||0)*2246822519)>>>0;
+  n=(n^(n>>13))*1274126177>>>0;return((n^(n>>16))>>>0)/4294967295;}
+// процедурная текстура стены: u — вдоль стены (0..1 по клетке), v — высота (0 верх .. 1 низ)
+function wallTex(type,side,dist,u,v,mx,my){
+  const shade=Math.max(.14,1-dist/17)*(side?.7:1);
+  let r,g,b;
+  if(type===2){ // куст/живая изгородь: листья
+    const lx=Math.floor(u*7),ly=Math.floor(v*7),h=hash2(mx*7+lx,my*7+ly,3);
+    r=18+h*30;g=74+h*66;b=30+h*30;
+    if(h>.86){r+=26;g+=44;b+=8;}            // светлый листик
+    if(h<.16){r*=.45;g*=.5;b*=.45;}          // тень в глубине
+    if(v<.09){g+=34;r+=10;}                  // освещённая верхушка
+    if(hash2(lx,ly,mx+my)>.93){r=150;g=44;b=74;} // редкая ягодка/цветок
+  }else if(type===3){ // комната страха: старый кирпич
+    const row=Math.floor(v*6),off=(row%2)*.5;
+    const bx=Math.floor((u+off)*3),h=hash2(mx*3+bx,my*6+row,7);
+    r=86+h*46;g=34+h*20;b=38+h*18;
+    if((v*6)%1<.14||((u+off)*3)%1<.07){r=52;g=44;b=50;} // раствор
+    if(h<.12){r*=.5;g*=.55;b*=.6;}           // копоть/трещины
+    if(v>.82&&h>.55){g+=26;r*=.7;}           // мох снизу
+  }else{ // забор парка: вертикальные доски
+    const bd=Math.floor(u*4),h=hash2(mx*4+bd,my,11);
+    r=74+h*34;g=36+h*18;b=104+h*36;
+    if((u*4)%1<.09){r*=.38;g*=.38;b*=.42;}   // щель между досками
+    if(Math.abs(v-.24)<.035||Math.abs(v-.74)<.035){r=58;g=34;b=26;} // поперечные рейки
+    if(hash2(bd,Math.floor(v*8),mx-my)>.9){r*=.62;g*=.62;b*=.7;}     // сучок/потёртость
+    if(v<.06){r+=24;g+=14;b+=30;}            // верхняя кромка
+  }
+  return rgbStr(r*shade|0,g*shade|0,b*shade|0);
+}
+function drawFloor(horizon){
+  // floor-casting блоками 10x10: дорожки крестом плиткой, трава, камень в лабиринте
+  const eye=Math.max(.18,player.eye),tanF=Math.tan(FOV/2);
+  for(let y=Math.max(0,Math.floor(horizon));y<H;y+=10){
+    const dy=y+5-horizon;if(dy<=2)continue;
+    const dist=eye*H/dy;if(dist>26)continue;
+    const shade=Math.max(.16,1-dist/20);
+    for(let x=0;x<W;x+=10){
+      const camX=2*(x+5)/W-1,ang=player.a+Math.atan(camX*tanF);
+      const rd=dist/Math.cos(ang-player.a);
+      const wx=player.x+Math.cos(ang)*rd,wy=player.y+Math.sin(ang)*rd;
+      const cx=Math.floor(wx),cy=Math.floor(wy),h=hash2(cx*3+Math.floor((wx%1)*3),cy*3+Math.floor((wy%1)*3),5);
+      let r,g,b;
+      const onPath=Math.abs(wx-14.5)<1.25||Math.abs(wy-14.5)<1.25;
+      const plaza=ATTRACTIONS.some(a=>Math.hypot(wx-a.x,wy-a.y)<2.5);
+      if(wx>20&&wy>20){const t=(cx+cy)%2;r=t?44:34;g=t?38:30;b=t?52:44;if(h>.9){r+=18;g+=16;b+=18;}}
+      else if(onPath||plaza){const t=(cx+cy)%2;r=t?96:78;g=t?70:56;b=t?92:78;
+        if((wx*2)%1<.08||(wy*2)%1<.08){r*=.55;g*=.55;b*=.6;} if(h>.92){r+=30;g+=24;b+=10;}}
+      else{r=16+h*18;g=42+h*34;b=26+h*16;if(h>.94){r=120;g=96;b=40;}} // трава + редкие блики
+      ctx.fillStyle=rgbStr(r*shade|0,g*shade|0,b*shade|0);
+      ctx.fillRect(x,y,10,10);
+    }
+  }
 }
 function render(now){
   const horizon=H/2+player.pitch*H*.55;
-  // небо
-  const sky=ctx.createLinearGradient(0,0,0,horizon);
+  const sky=ctx.createLinearGradient(0,0,0,Math.max(1,horizon));
   sky.addColorStop(0,'#0a0418');sky.addColorStop(1,'#33104d');
   ctx.fillStyle=sky;ctx.fillRect(0,0,W,Math.max(0,horizon));
-  // луна и звёзды
-  ctx.fillStyle='#f6ecd2';ctx.beginPath();ctx.arc(W*.8,horizon-92,17,0,7);ctx.fill();
-  ctx.fillStyle='#1c0b33';ctx.beginPath();ctx.arc(W*.8+8,horizon-97,14,0,7);ctx.fill();
-  ctx.fillStyle='#fff';for(let i=0;i<70;i++){const sx=(i*73)%W,sy=(i*37)%Math.max(1,horizon-6);
-    if((i+((now/700)|0))%5)ctx.fillRect(sx,sy,1.6,1.6);}
-  // пол: дорожки крестом + трава
-  const fl=ctx.createLinearGradient(0,horizon,0,H);
-  fl.addColorStop(0,'#140a24');fl.addColorStop(1,'#2c1a3e');
-  ctx.fillStyle=fl;ctx.fillRect(0,horizon,W,H-horizon);
-  // стены DDA
-  for(let col=0;col<W;col+=2){
+  ctx.fillStyle='#f6ecd2';ctx.beginPath();ctx.arc(W*.8,horizon-184,34,0,7);ctx.fill();
+  ctx.fillStyle='rgba(214,196,160,.7)';[[ -.3,-.2,.16],[.25,.3,.12],[.05,-.45,.1]].forEach(m=>{
+    ctx.beginPath();ctx.arc(W*.8+m[0]*34,horizon-184+m[1]*34,m[2]*34,0,7);ctx.fill();});
+  ctx.fillStyle='#1c0b33';ctx.beginPath();ctx.arc(W*.8+16,horizon-194,28,0,7);ctx.fill();
+  ctx.fillStyle='#fff';for(let i=0;i<130;i++){const sx=(i*73)%W,sy=(i*37)%Math.max(1,horizon-8);
+    if((i+((now/700)|0))%5)ctx.fillRect(sx,sy,i%7?2:3.4,i%7?2:3.4);}
+  ctx.fillStyle='#140a24';ctx.fillRect(0,horizon,W,H-horizon);
+  drawFloor(horizon);
+  // стены DDA, колонки по 3px (320 лучей), текстура горизонтальными полосами
+  const BANDS=10;
+  for(let col=0;col<W;col+=3){
     const camX=2*col/W-1,ang=player.a+Math.atan(camX*Math.tan(FOV/2));
     const dx=Math.cos(ang),dy=Math.sin(ang);
     let mx=Math.floor(player.x),my=Math.floor(player.y);
@@ -248,32 +300,35 @@ function render(now){
     }
     let dist=side===0?sideX-ddx:sideY-ddy;
     dist*=Math.cos(ang-player.a);dist=Math.max(.05,dist);
-    zbuf[col]=dist;zbuf[col+1]=dist;
-    const wallH=H/dist,top=horizon-wallH/2;
+    zbuf[col]=dist;zbuf[col+1]=dist;zbuf[col+2]=dist;
+    const wallH=H/dist,top=horizon-(1-player.eye)*wallH;
+    wallTop[col]=top;wallTop[col+1]=top;wallTop[col+2]=top;
     const hitX=player.x+dx*(dist/Math.cos(ang-player.a)),hitY=player.y+dy*(dist/Math.cos(ang-player.a));
-    const frac=side===0?hitY%1:hitX%1;
-    ctx.fillStyle=wallColor(type,side,dist,frac);
-    ctx.fillRect(col,top,2,wallH);
-    // лампочки по верху забора парка
+    let frac=side===0?hitY%1:hitX%1;if(frac<0)frac+=1;
+    const bh=wallH/BANDS;
+    for(let bnd=0;bnd<BANDS;bnd++){
+      const yy=top+bnd*bh;if(yy+bh<0||yy>H)continue;
+      ctx.fillStyle=wallTex(type,side,dist,frac,(bnd+.5)/BANDS,mx,my);
+      ctx.fillRect(col,yy,3,bh+1);
+    }
     if(type===1&&dist<13){const cols=['#ffd166','#e63946','#2a9d8f','#f15bb5'];
       ctx.fillStyle=cols[((mx+my)%4+4)%4];
       ctx.globalAlpha=.55+.45*Math.sin(now*.004+mx+my);
-      ctx.fillRect(col,top-3,2,3);ctx.globalAlpha=1;}
+      ctx.fillRect(col,top-6,3,6);ctx.globalAlpha=1;}
   }
   drawSprites(now,horizon);
-  // темнота лабиринта + фонарик
+  drawRideForeground(now);
   if(inMaze){
-    const g=ctx.createRadialGradient(W/2,H/2,flashlight?46:16,W/2,H/2,flashlight?190:70);
+    const g=ctx.createRadialGradient(W/2,H/2,flashlight?92:32,W/2,H/2,flashlight?380:140);
     g.addColorStop(0,'rgba(0,0,0,0)');g.addColorStop(1,'rgba(0,0,0,.96)');
     ctx.fillStyle=g;ctx.fillRect(0,0,W,H);
-    ctx.fillStyle='#ffd166';ctx.font='13px system-ui';ctx.fillText('🔦 комната страха — дойди до дальнего угла!',12,H-12);
+    ctx.fillStyle='#ffd166';ctx.font='26px system-ui';ctx.textAlign='left';
+    ctx.fillText('🔦 комната страха — дойди до дальнего угла!',24,H-24);
   }else if(flashlight){
-    const g=ctx.createRadialGradient(W/2,H/2,60,W/2,H/2,240);
+    const g=ctx.createRadialGradient(W/2,H/2,120,W/2,H/2,480);
     g.addColorStop(0,'rgba(255,240,190,.10)');g.addColorStop(1,'rgba(0,0,0,.45)');
     ctx.fillStyle=g;ctx.fillRect(0,0,W,H);
   }
-  // гирлянды поверх: цепочки лампочек по дорожкам (экранный декор по краям)
-  ctx.font='bold 12px system-ui';ctx.fillStyle='rgba(255,209,102,.9)';
   if(performance.now()<scareUntil)drawScareFace(scareFace);
 }
 function project(x,y){
@@ -282,265 +337,436 @@ function project(x,y){
   while(rel>Math.PI)rel-=2*Math.PI;while(rel<-Math.PI)rel+=2*Math.PI;
   if(Math.abs(rel)>FOV*.75||dist<.25)return null;
   const sx=W/2+Math.tan(rel)/Math.tan(FOV/2)*W/2;
-  return{sx,dist,size:H/dist};
+  const pdist=Math.max(.08,dist*Math.cos(rel)); // перпендикулярная — как zbuf стен
+  return{sx,dist,pdist,size:H/pdist};
 }
 function drawSprites(now,horizon){
   const list=[];
   decor.forEach(d=>list.push({kind:d.t,x:d.x,y:d.y}));
-  ATTRACTIONS.forEach(a=>list.push({kind:a.id,x:a.x,y:a.y,name:a.name}));
-  others.forEach(p=>list.push({kind:'player',x:p.x,y:p.y,name:p.name,color:p.color}));
+  ATTRACTIONS.forEach(a=>{
+    if(ride&&(ride.id==='carousel'||ride.id==='ferris')&&ride.id===a.id)return; // ты НА нём, билборд не нужен
+    list.push({kind:a.id,x:a.x,y:a.y,name:a.name});});
+  others.forEach(p=>list.push({kind:'player',x:p.x,y:p.y,name:p.name,color:p.color,
+    eye:Math.max(0,(p.eye||.5)-.5)}));
+  // живые объекты текущего аттракциона — в том же парке
+  if(ride&&ride.id==='carousel'){
+    for(let i=1;i<6;i++){const a=ride.angle+i*Math.PI/3;
+      list.push({kind:'rideHorse',x:24.5+Math.cos(a)*1.05,y:5.5+Math.sin(a)*1.05,eye:.28,
+        color:['#f2ead8','#c9a7eb','#8ecae6','#ffb4a2','#b9fbc0','#ffd6a5'][i],scary:ride.fast,bob:Math.sin(now*.01+i*2)});}
+  }
+  if(ride&&ride.id==='ferris'){
+    for(let i=1;i<8;i++){const a=ride.theta+i*Math.PI/4;
+      list.push({kind:'cabin',x:5.5+Math.cos(a)*1.7,y:5.5,eye:Math.max(0,2.3+Math.sin(a)*1.9-.55),
+        color:['#ffd166','#e63946','#2a9d8f','#f15bb5'][i%4]});}
+  }
+  if(ride&&ride.id==='ducks'){
+    ride.ducks.forEach(d=>{if(d.alive)list.push({kind:'duckTarget',x:d.x,y:24.15,eye:d.row,flip:d.v<0});});
+  }
   list.forEach(s=>{const p=project(s.x,s.y);if(p)Object.assign(s,p);else s.dist=-1;});
-  list.filter(s=>s.dist>0).sort((a,b)=>b.dist-a.dist).forEach(s=>{
-    const col=Math.max(0,Math.min(W-1,s.sx|0));
-    if(zbuf[col]<s.dist-.4&&s.kind!=='ferris'&&s.kind!=='carousel')return;
-    const baseY=horizon+s.size/2,u=s.size; // u = высота стены рядом
-    ctx.save();ctx.translate(s.sx,baseY);
+  const HALF={lamp:.55,tree:.42,tent:.72,ferris:1.35,carousel:.95,ducks:.95,maze:.8,player:.34,
+    rideHorse:.5,cabin:.34,duckTarget:.24};
+  list.filter(s=>s.dist>0).sort((a,b)=>b.pdist-a.pdist).forEach(s=>{
+    const u=s.size,baseY=horizon+(player.eye-(s.eye||0))*u;
+    // --- глубина по колонкам: спрайт и подпись НЕ просвечивают сквозь стены.
+    // Колонка видна целиком, если стена дальше спрайта; иначе видна только часть
+    // выше верха стены (крыша карусели/колесо над забором — честно).
+    let half=(HALF[s.kind]||.5)*u;
+    if(s.name)half=Math.max(half,s.name.length*Math.max(16,Math.min(32,u*.14))*.34);
+    const x0=Math.max(0,Math.floor(s.sx-half)),x1=Math.min(W,Math.ceil(s.sx+half));
+    if(x1<=x0)return;
+    ctx.save();ctx.beginPath();
+    for(let col=x0;col<x1;col+=3){
+      if(zbuf[col]>=s.pdist-.3)ctx.rect(col,0,3,H);
+      else{const wt=Math.max(0,Math.min(H,wallTop[col]));if(wt>0)ctx.rect(col,0,3,wt);}
+    }
+    ctx.clip();ctx.translate(s.sx,baseY);
     if(s.kind==='lamp'){
-      ctx.strokeStyle='#241332';ctx.lineWidth=Math.max(1,u*.03);
+      ctx.strokeStyle='#241332';ctx.lineWidth=Math.max(2,u*.03);
       ctx.beginPath();ctx.moveTo(0,0);ctx.lineTo(0,-u*.95);ctx.stroke();
+      ctx.fillStyle='#3a1c5c';ctx.fillRect(-u*.09,-u*.06,u*.18,u*.06);
       const cols=['#ffd166','#f15bb5','#2a9d8f','#e63946'];
+      ctx.strokeStyle='rgba(20,10,30,.8)';ctx.lineWidth=Math.max(1,u*.012);
+      ctx.beginPath();for(let i=-2;i<=2;i++){const px=i*u*.16,py=-u*.95+Math.abs(i)*u*.05;
+        i===-2?ctx.moveTo(px,py):ctx.lineTo(px,py);}ctx.stroke();
       for(let i=-2;i<=2;i++){ctx.fillStyle=cols[(i+2+((now/400)|0))%4];
         ctx.globalAlpha=.6+.4*Math.sin(now*.006+i);
-        ctx.beginPath();ctx.arc(i*u*.16,-u*.95+Math.abs(i)*u*.05,Math.max(1.4,u*.045),0,7);ctx.fill();}
+        ctx.beginPath();ctx.arc(i*u*.16,-u*.95+Math.abs(i)*u*.05,Math.max(2.4,u*.045),0,7);ctx.fill();}
       ctx.globalAlpha=1;
       const g=ctx.createRadialGradient(0,-u*.95,2,0,-u*.95,u*.5);
       g.addColorStop(0,'rgba(255,209,102,.35)');g.addColorStop(1,'rgba(255,209,102,0)');
       ctx.fillStyle=g;ctx.beginPath();ctx.arc(0,-u*.95,u*.5,0,7);ctx.fill();
     }else if(s.kind==='tree'){
       ctx.fillStyle='#2b1a12';ctx.fillRect(-u*.05,-u*.45,u*.1,u*.45);
-      ctx.fillStyle='#123524';[-.75,-1.0,-1.22].forEach((yy,i)=>{
+      ctx.fillStyle='rgba(0,0,0,.35)';for(let i=0;i<4;i++)ctx.fillRect(-u*.05,-u*.42+i*u*.11,u*.1,Math.max(1.5,u*.018));
+      [-.75,-1.0,-1.22].forEach((yy,i)=>{
+        ctx.fillStyle=['#123524','#17452e','#1b5436'][i];
         ctx.beginPath();ctx.moveTo(-u*(.34-i*.08),u*yy+u*.34);ctx.lineTo(u*(.34-i*.08),u*yy+u*.34);
-        ctx.lineTo(0,u*yy);ctx.fill();});
-      ctx.fillStyle='#ffd166';ctx.fillRect(-2,-u*1.28,4,4);
+        ctx.lineTo(0,u*yy);ctx.fill();
+        ctx.fillStyle='rgba(90,200,140,.35)';
+        for(let j=0;j<7;j++){const hx=hash2(i*9+j,Math.floor(s.x*10),Math.floor(s.y*10));
+          ctx.fillRect(-u*(.26-i*.06)+hx*u*(.52-i*.12),u*yy+u*.1+hash2(j,i,2)*u*.2,Math.max(2,u*.03),Math.max(2,u*.03));}});
+      const cols=['#ffd166','#e63946','#f15bb5','#8ecae6'];
+      for(let j=0;j<9;j++){ctx.fillStyle=cols[j%4];ctx.globalAlpha=.55+.45*Math.sin(now*.005+j*1.7);
+        ctx.beginPath();ctx.arc((hash2(j,Math.floor(s.x*10),1)-.5)*u*.44,-u*.62-hash2(j,3,Math.floor(s.y*10))*u*.5,
+          Math.max(2,u*.028),0,7);ctx.fill();}
+      ctx.globalAlpha=1;ctx.fillStyle='#ffd166';ctx.fillRect(-3,-u*1.3,6,6);
     }else if(s.kind==='tent'){
-      ctx.fillStyle='#5b2a86';ctx.fillRect(-u*.55,-u*.55,u*1.1,u*.55);
-      ctx.fillStyle='#e63946';ctx.beginPath();ctx.moveTo(-u*.65,-u*.55);ctx.lineTo(u*.65,-u*.55);
-      ctx.lineTo(0,-u*1.05);ctx.fill();
+      for(let i=0;i<6;i++){ctx.fillStyle=i%2?'#6d349e':'#4a2170';
+        ctx.fillRect(-u*.55+i*u*.184,-u*.55,u*.184,u*.55);} // полосатые стены палатки
+      ctx.fillStyle='rgba(0,0,0,.3)';ctx.fillRect(-u*.55,-u*.1,u*1.1,u*.1);
+      for(let i=0;i<6;i++){ctx.fillStyle=i%2?'#f15bb5':'#e63946'; // полосатый купол
+        ctx.beginPath();ctx.moveTo(-u*.65+i*u*.217,-u*.55);ctx.lineTo(-u*.65+(i+1)*u*.217,-u*.55);
+        ctx.lineTo(0,-u*1.05);ctx.fill();}
+      ctx.strokeStyle='#ffd166';ctx.lineWidth=Math.max(1.5,u*.02);
+      ctx.beginPath();ctx.moveTo(0,-u*1.05);ctx.lineTo(0,-u*1.2);ctx.stroke();
+      ctx.fillStyle='#ffd166';ctx.beginPath();ctx.moveTo(0,-u*1.2);ctx.lineTo(u*.16,-u*1.14);
+      ctx.lineTo(0,-u*1.08);ctx.fill();
       ctx.fillStyle='#ffd166';ctx.fillRect(-u*.12,-u*.42,u*.24,u*.42);
+      ctx.fillStyle='#8a5a2b';ctx.fillRect(-u*.015,-u*.42,u*.03,u*.42);
     }else if(s.kind==='ferris'){
       const R=u*1.15,cy=-u*1.35;
-      ctx.strokeStyle='#8ecae6';ctx.lineWidth=Math.max(1.5,u*.035);
+      ctx.strokeStyle='#5b7a99';ctx.lineWidth=Math.max(3,u*.05);
       ctx.beginPath();ctx.moveTo(-u*.55,0);ctx.lineTo(0,cy);ctx.lineTo(u*.55,0);ctx.stroke();
-      ctx.strokeStyle='#c77dff';ctx.beginPath();ctx.arc(0,cy,R,0,7);ctx.stroke();
+      ctx.strokeStyle='#8ecae6';ctx.lineWidth=Math.max(2,u*.025);
+      ctx.beginPath();ctx.moveTo(-u*.55,0);ctx.lineTo(0,cy);ctx.lineTo(u*.55,0);ctx.stroke();
+      ctx.strokeStyle='#c77dff';ctx.lineWidth=Math.max(2.5,u*.035);
+      ctx.beginPath();ctx.arc(0,cy,R,0,7);ctx.stroke();
+      ctx.strokeStyle='rgba(199,125,255,.45)';ctx.lineWidth=Math.max(1.5,u*.018);
+      ctx.beginPath();ctx.arc(0,cy,R*.82,0,7);ctx.stroke();
       for(let i=0;i<8;i++){const a=now*.00022+i*Math.PI/4;
         const px=Math.cos(a)*R,py=cy+Math.sin(a)*R;
-        ctx.strokeStyle='rgba(199,125,255,.7)';ctx.beginPath();ctx.moveTo(0,cy);ctx.lineTo(px,py);ctx.stroke();
+        ctx.strokeStyle='rgba(199,125,255,.7)';ctx.lineWidth=Math.max(1.5,u*.02);
+        ctx.beginPath();ctx.moveTo(0,cy);ctx.lineTo(px,py);ctx.stroke();
         ctx.fillStyle=['#ffd166','#e63946','#2a9d8f','#f15bb5'][i%4];
         ctx.fillRect(px-u*.11,py,u*.22,u*.18);
-        ctx.beginPath();ctx.arc(px,py,Math.max(1.5,u*.035),0,7);ctx.fillStyle='#fff';ctx.fill();}
-      label(s.name,-u*2.72,u);
-    }else if(s.kind==='carousel'){
-      ctx.fillStyle='#7b2d8b';ctx.fillRect(-u*.7,-u*.12,u*1.4,u*.12);
-      ctx.fillStyle='#e63946';ctx.beginPath();ctx.moveTo(-u*.85,-u*.95);ctx.lineTo(u*.85,-u*.95);
-      ctx.lineTo(0,-u*1.5);ctx.fill();
-      ctx.fillStyle='#ffd166';for(let i=-4;i<=4;i++){ctx.beginPath();
-        ctx.arc(i*u*.19,-u*.95+Math.abs(i)*u*.012,Math.max(1.3,u*.035),0,7);ctx.fill();}
-      ctx.fillStyle='#3a1c5c';ctx.fillRect(-u*.06,-u*.95,u*.12,u*.85);
-      for(let i=0;i<5;i++){const a=now*.0016+i*1.256;
-        const px=Math.sin(a)*u*.58,py=-u*.48+Math.cos(a)*u*.06+Math.sin(now*.008+i)*u*.03;
-        const sc=.7+.3*Math.cos(a);
-        ctx.save();ctx.translate(px,py);ctx.scale(sc*(Math.cos(a)>0?1:-1),sc);
-        ctx.fillStyle=['#f2ead8','#c9a7eb','#8ecae6','#ffb4a2','#b9fbc0'][i];
-        ctx.fillRect(-u*.16,-u*.09,u*.32,u*.15);           // тело лошадки
-        ctx.fillRect(u*.11,-u*.22,u*.11,u*.16);             // шея/голова
-        ctx.fillRect(-u*.14,u*.05,u*.05,u*.16);ctx.fillRect(u*.08,u*.05,u*.05,u*.16);
-        ctx.fillStyle='#e63946';ctx.fillRect(-u*.05,-u*.13,u*.13,u*.07); // седло
-        ctx.fillStyle='#000';ctx.fillRect(u*.17,-u*.19,Math.max(1,u*.025),Math.max(1,u*.025));
-        ctx.restore();}
-      label(s.name,-u*1.72,u);
+        ctx.fillStyle='rgba(255,255,255,.75)';ctx.fillRect(px-u*.08,py+u*.035,u*.16,u*.07);
+        ctx.beginPath();ctx.arc(px,py,Math.max(2.5,u*.035),0,7);ctx.fillStyle='#fff';ctx.fill();}
+      for(let i=0;i<24;i++){const a=i*Math.PI/12+now*.00022;
+        ctx.fillStyle=['#ffd166','#f15bb5','#2a9d8f'][i%3];
+        ctx.globalAlpha=.5+.5*Math.sin(now*.006+i);
+        ctx.beginPath();ctx.arc(Math.cos(a)*R,cy+Math.sin(a)*R,Math.max(2,u*.028),0,7);ctx.fill();}
+      ctx.globalAlpha=1;label(s.name,-u*2.72,u);
+    }else if(s.kind==='carousel'||s.kind==='rideHorse'){
+      if(s.kind==='carousel'){
+        ctx.fillStyle='#7b2d8b';ctx.fillRect(-u*.7,-u*.12,u*1.4,u*.12);
+        ctx.fillStyle='rgba(0,0,0,.35)';for(let i=0;i<7;i++)ctx.fillRect(-u*.7+i*u*.2,-u*.12,Math.max(1.5,u*.02),u*.12);
+        for(let i=0;i<8;i++){ctx.fillStyle=i%2?'#f15bb5':'#e63946'; // полосатый навес
+          ctx.beginPath();ctx.moveTo(-u*.85+i*u*.2125,-u*.95);ctx.lineTo(-u*.85+(i+1)*u*.2125,-u*.95);
+          ctx.lineTo(0,-u*1.5);ctx.fill();}
+        ctx.fillStyle='#ffd166';ctx.beginPath();ctx.arc(0,-u*1.52,Math.max(3,u*.05),0,7);ctx.fill();
+        for(let i=-4;i<=4;i++){ctx.fillStyle=['#ffd166','#f15bb5','#2a9d8f'][((i%3)+3)%3];
+          ctx.globalAlpha=.6+.4*Math.sin(now*.007+i);
+          ctx.beginPath();ctx.arc(i*u*.19,-u*.95+Math.abs(i)*u*.012,Math.max(2.2,u*.035),0,7);ctx.fill();}
+        ctx.globalAlpha=1;
+        ctx.fillStyle='#3a1c5c';ctx.fillRect(-u*.06,-u*.95,u*.12,u*.85);
+        ctx.fillStyle='#c77dff';for(let i=0;i<5;i++)ctx.fillRect(-u*.06,-u*.9+i*u*.17,u*.12,Math.max(2,u*.03));
+        for(let i=0;i<5;i++){const a=now*.0016+i*1.256;
+          drawHorse(Math.sin(a)*u*.58,-u*.48+Math.cos(a)*u*.06+Math.sin(now*.008+i)*u*.03,u,
+            .7+.3*Math.cos(a),Math.cos(a)<=0,['#f2ead8','#c9a7eb','#8ecae6','#ffb4a2','#b9fbc0'][i],false);}
+        label(s.name,-u*1.72,u);
+      }else{
+        ctx.strokeStyle='#c9a7eb';ctx.lineWidth=Math.max(2,u*.035);
+        ctx.beginPath();ctx.moveTo(0,-u*1.15);ctx.lineTo(0,u*.25);ctx.stroke();
+        drawHorse(0,-u*.42+(s.bob||0)*u*.05,u,1.15,false,s.color,s.scary);
+      }
+    }else if(s.kind==='cabin'){
+      ctx.fillStyle=s.color;ctx.fillRect(-u*.24,-u*.34,u*.48,u*.34);
+      ctx.fillStyle='rgba(255,255,255,.8)';ctx.fillRect(-u*.17,-u*.29,u*.34,u*.16);
+      ctx.fillStyle='rgba(0,0,0,.35)';ctx.fillRect(-u*.24,-u*.07,u*.48,u*.07);
+      ctx.strokeStyle='#c77dff';ctx.lineWidth=Math.max(2,u*.03);
+      ctx.beginPath();ctx.moveTo(0,-u*.34);ctx.lineTo(0,-u*.52);ctx.stroke();
     }else if(s.kind==='ducks'){
-      ctx.fillStyle='#6d3b1f';ctx.fillRect(-u*.75,-u*.5,u*1.5,u*.5);
-      ctx.fillStyle='#2a9d8f';ctx.fillRect(-u*.75,-u*1.05,u*1.5,u*.55);
-      ctx.fillStyle='#e63946';ctx.beginPath();ctx.moveTo(-u*.85,-u*1.05);ctx.lineTo(u*.85,-u*1.05);
-      ctx.lineTo(0,-u*1.45);ctx.fill();
-      for(let i=0;i<4;i++){const px=-u*.5+i*u*.33+Math.sin(now*.003+i*2)*u*.05;
-        ctx.fillStyle='#ffd60a';ctx.beginPath();ctx.ellipse(px,-u*.72,u*.11,u*.08,0,0,7);ctx.fill();
-        ctx.beginPath();ctx.arc(px+u*.09,-u*.82,u*.06,0,7);ctx.fill();
-        ctx.fillStyle='#fb8500';ctx.fillRect(px+u*.14,-u*.83,u*.07,u*.035);}
+      for(let i=0;i<8;i++){ctx.fillStyle=i%2?'#7d4525':'#5f3319'; // доски прилавка
+        ctx.fillRect(-u*.75+i*u*.1875,-u*.5,u*.1875,u*.5);}
+      ctx.fillStyle='#8a5a2b';ctx.fillRect(-u*.78,-u*.54,u*1.56,u*.07);
+      ctx.fillStyle='#0f766e';ctx.fillRect(-u*.75,-u*1.05,u*1.5,u*.55);
+      ctx.fillStyle='rgba(255,255,255,.16)';for(let i=0;i<3;i++)ctx.fillRect(-u*.75,-u*.92+i*u*.2,u*1.5,Math.max(2,u*.025));
+      for(let i=0;i<8;i++){ctx.fillStyle=i%2?'#fff3d6':'#e63946'; // полосатый навес тира
+        ctx.beginPath();ctx.moveTo(-u*.85+i*u*.2125,-u*1.05);ctx.lineTo(-u*.85+(i+1)*u*.2125,-u*1.05);
+        ctx.lineTo(0,-u*1.45);ctx.fill();}
+      ctx.font=`${Math.max(16,u*.2)}px serif`;ctx.textAlign='center';
+      ['🧸','🐰','🦄'].forEach((e,i)=>ctx.fillText(e,-u*.48+i*u*.48,-u*1.02));
+      if(!(ride&&ride.id==='ducks'))for(let i=0;i<4;i++){
+        const px=-u*.5+i*u*.33+Math.sin(now*.003+i*2)*u*.05;
+        drawDuckSprite(px,-u*.72,u,false);}
       label(s.name,-u*1.66,u);
+    }else if(s.kind==='duckTarget'){
+      drawDuckSprite(0,0,u,s.flip);
     }else if(s.kind==='maze'){
       ctx.fillStyle='#1a0b2e';ctx.fillRect(-u*.7,-u*1.15,u*1.4,u*1.15);
-      ctx.fillStyle='#e63946';ctx.font=`bold ${Math.max(9,u*.17)}px system-ui`;ctx.textAlign='center';
+      ctx.strokeStyle='rgba(150,60,70,.55)';ctx.lineWidth=Math.max(1.5,u*.018);
+      for(let r2=0;r2<6;r2++){ctx.beginPath();ctx.moveTo(-u*.7,-u*1.15+r2*u*.19);
+        ctx.lineTo(u*.7,-u*1.15+r2*u*.19);ctx.stroke();
+        for(let c2=0;c2<4;c2++){const bx=-u*.7+((c2+(r2%2)*.5)*u*.35);
+          ctx.beginPath();ctx.moveTo(bx,-u*1.15+r2*u*.19);ctx.lineTo(bx,-u*1.15+(r2+1)*u*.19);ctx.stroke();}}
+      ctx.fillStyle='#e63946';ctx.font=`bold ${Math.max(18,u*.17)}px system-ui`;ctx.textAlign='center';
       ctx.fillText('КОМНАТА',0,-u*.88);ctx.fillText('СТРАХА',0,-u*.66);
       ctx.fillStyle='#000';ctx.fillRect(-u*.2,-u*.5,u*.4,u*.5);
-      ctx.fillStyle='#ffd166';ctx.beginPath();ctx.arc(-u*.07,-u*.28,Math.max(1.2,u*.03),0,7);
-      ctx.arc(u*.07,-u*.28,Math.max(1.2,u*.03),0,7);ctx.fill();
+      ctx.strokeStyle='#7b2d8b';ctx.lineWidth=Math.max(2,u*.03);ctx.strokeRect(-u*.2,-u*.5,u*.4,u*.5);
+      ctx.fillStyle='#ffd166';ctx.beginPath();ctx.arc(-u*.07,-u*.28,Math.max(2.4,u*.03),0,7);
+      ctx.arc(u*.07,-u*.28,Math.max(2.4,u*.03),0,7);ctx.fill();
       label(s.name,-u*1.38,u);
     }else if(s.kind==='player'){
       const bob=Math.sin(now*.008+s.x*7)*u*.02;
       ctx.translate(0,bob);
-      ctx.fillStyle=s.color||'#ffd166';ctx.fillRect(-u*.16,-u*.62,u*.32,u*.4); // тело
-      ctx.fillRect(-u*.15,-u*.22,u*.12,u*.22);ctx.fillRect(u*.03,-u*.22,u*.12,u*.22); // ноги
-      ctx.fillStyle='#f2c99a';ctx.fillRect(-u*.14,-u*.92,u*.28,u*.3); // голова
+      ctx.fillStyle='rgba(0,0,0,.35)';ctx.beginPath();ctx.ellipse(0,0,u*.24,u*.05,0,0,7);ctx.fill();
+      ctx.fillStyle=s.color||'#ffd166';ctx.fillRect(-u*.16,-u*.62,u*.32,u*.4);
+      ctx.fillStyle='rgba(0,0,0,.28)';ctx.fillRect(-u*.16,-u*.3,u*.32,u*.07); // пояс
+      ctx.fillStyle=s.color||'#ffd166';
+      ctx.fillRect(-u*.24,-u*.6,u*.08,u*.34);ctx.fillRect(u*.16,-u*.6,u*.08,u*.34); // руки
+      ctx.fillStyle='#f2c99a';ctx.fillRect(-u*.24,-u*.28,u*.08,u*.07);ctx.fillRect(u*.16,-u*.28,u*.08,u*.07);
+      ctx.fillStyle='#334155';ctx.fillRect(-u*.15,-u*.22,u*.12,u*.22);ctx.fillRect(u*.03,-u*.22,u*.12,u*.22);
+      ctx.fillStyle='#111';ctx.fillRect(-u*.17,-u*.045,u*.16,u*.045);ctx.fillRect(u*.01,-u*.045,u*.16,u*.045);
+      ctx.fillStyle='#f2c99a';ctx.fillRect(-u*.14,-u*.92,u*.28,u*.3);
       ctx.fillStyle='#2b1d12';ctx.fillRect(-u*.14,-u*.92,u*.28,u*.1);
-      ctx.fillStyle='#000';ctx.fillRect(-u*.08,-u*.76,Math.max(1,u*.04),Math.max(1,u*.05));
-      ctx.fillRect(u*.05,-u*.76,Math.max(1,u*.04),Math.max(1,u*.05));
+      ctx.fillStyle='#000';ctx.fillRect(-u*.08,-u*.76,Math.max(2,u*.04),Math.max(2.5,u*.05));
+      ctx.fillRect(u*.05,-u*.76,Math.max(2,u*.04),Math.max(2.5,u*.05));
+      ctx.fillStyle='rgba(230,57,70,.55)';
+      ctx.beginPath();ctx.arc(-u*.1,-u*.68,Math.max(2,u*.035),0,7);
+      ctx.arc(u*.1,-u*.68,Math.max(2,u*.035),0,7);ctx.fill();
       label(s.name,-u*1.02,u);
     }
     ctx.restore();
   });
-  function label(text,y,u){ctx.font=`bold ${Math.max(9,Math.min(17,u*.14))}px system-ui`;
-    ctx.textAlign='center';ctx.fillStyle='rgba(0,0,0,.55)';
-    const w=ctx.measureText(text).width+10;ctx.fillRect(-w/2,y-13,w,17);
+  function drawHorse(px,py,u,sc,flip,color,scary){
+    ctx.save();ctx.translate(px,py);ctx.scale(sc*(flip?-1:1),sc);
+    ctx.strokeStyle='#c9a7eb';ctx.lineWidth=Math.max(1.5,u*.025);
+    ctx.beginPath();ctx.moveTo(0,-u*.5);ctx.lineTo(0,u*.3);ctx.stroke();
+    ctx.fillStyle=scary?'#5c0a12':color;
+    ctx.fillRect(-u*.16,-u*.09,u*.32,u*.15);
+    ctx.fillRect(u*.11,-u*.22,u*.11,u*.16);
+    ctx.beginPath();ctx.moveTo(u*.12,-u*.22);ctx.lineTo(u*.16,-u*.3);ctx.lineTo(u*.2,-u*.22);ctx.fill(); // ушко
+    ctx.fillRect(-u*.14,u*.05,u*.05,u*.16);ctx.fillRect(u*.08,u*.05,u*.05,u*.16);
+    ctx.fillStyle='#3a1c5c';ctx.fillRect(-u*.2,-u*.14,u*.06,u*.2); // хвост
+    ctx.fillRect(u*.08,-u*.24,u*.05,u*.16); // грива
+    ctx.fillStyle='#e63946';ctx.fillRect(-u*.05,-u*.13,u*.13,u*.07);
+    ctx.fillStyle='#ffd166';ctx.fillRect(-u*.05,-u*.065,u*.13,Math.max(1.5,u*.02));
+    ctx.fillStyle=scary?'#ffe600':'#000';
+    ctx.beginPath();ctx.arc(u*.175,-u*.185,Math.max(1.6,u*.026),0,7);ctx.fill();
+    if(scary){ctx.fillStyle='#fff';ctx.beginPath();
+      ctx.moveTo(u*.17,-u*.08);ctx.lineTo(u*.21,-u*.08);ctx.lineTo(u*.19,-u*.01);ctx.fill();}
+    ctx.restore();
+  }
+  function drawDuckSprite(px,py,u,flip){
+    ctx.save();ctx.translate(px,py);ctx.scale(flip?-1:1,1);
+    ctx.fillStyle='#ffd60a';ctx.beginPath();ctx.ellipse(0,0,u*.13,u*.085,0,0,7);ctx.fill();
+    ctx.beginPath();ctx.arc(u*.1,-u*.08,u*.065,0,7);ctx.fill();
+    ctx.fillStyle='#f4b400';ctx.beginPath();ctx.ellipse(-u*.02,0,u*.07,u*.04,-.4,0,7);ctx.fill();
+    ctx.fillStyle='#fb8500';ctx.beginPath();ctx.moveTo(u*.15,-u*.085);
+    ctx.lineTo(u*.23,-u*.06);ctx.lineTo(u*.15,-u*.04);ctx.fill();
+    ctx.fillStyle='#000';ctx.beginPath();ctx.arc(u*.115,-u*.095,Math.max(1.6,u*.016),0,7);ctx.fill();
+    ctx.restore();
+  }
+  function label(text,y,u){const fs=Math.max(16,Math.min(32,u*.14));
+    ctx.font=`bold ${fs}px system-ui`;ctx.textAlign='center';
+    ctx.fillStyle='rgba(0,0,0,.55)';
+    const w=ctx.measureText(text).width+18;ctx.fillRect(-w/2,y-fs*.95,w,fs*1.25);
     ctx.fillStyle='#ffd166';ctx.fillText(text,0,y);}
 }
-// ---------- аттракционы (оверлей) ----------
-const overlay=document.getElementById('overlay'),ov=document.getElementById('ovCanvas'),
-  octx=ov.getContext('2d'),ovTitle=document.getElementById('ovTitle'),ovText=document.getElementById('ovText');
-let overlayOpen=false,ovMode=null,ovT=0,ovState={};
+// ---------- аттракционы: катание ВНУТРИ парка, без окон и отдельных сцен ----------
+// Позиция/камера игрока реально едет: карусель крутит вокруг центра, колесо
+// поднимает в кабинке, тир — стоишь у прилавка и стреляешь. Друзья видят тебя там же.
+const rideExitBtn=document.getElementById('rideExit'),rideHud=document.getElementById('rideHud');
+function setRideHud(html){rideHud.innerHTML=html;}
 function nearAttraction(){
   for(const a of ATTRACTIONS)
     if(Math.hypot(player.x-a.x,player.y-a.y)<a.r)return a;
   return null;
 }
 function tryInteract(){
-  if(!started||overlayOpen)return;
+  if(!started)return;
+  if(ride){exitRide();return;}
   const a=nearAttraction();if(!a)return;
-  if(a.id==='maze'){ // заходим в лабиринт пешком
-    player.x=24.5;player.y=19.4;player.a=Math.PI/2;flashlight=true;
+  if(a.id==='maze'){ // лабиринт: реально ходишь ногами
+    player.x=24.5;player.y=19.4;player.a=Math.PI/2;player.eye=.5;flashlight=true;
     log('😱 Ты в комнате страха. Фонарик включён. Выход — обратно на север.',1);creak();return;
   }
-  openOverlay(a.id);
+  startRide(a.id);
 }
-function openOverlay(id){
-  overlayOpen=true;ovMode=id;ovT=performance.now();overlay.style.display='flex';
-  document.exitPointerLock&&document.exitPointerLock();
-  if(id==='ducks'){ovTitle.textContent='🦆 Тир с уточками — бесплатно!';
-    ovText.textContent='Стреляй по уточкам (клик/тап). Сбей 5 — выиграешь плюшевого мишку! 🧸';
-    ovState={ducks:[],hits:0,shots:0,scared:false,won:false};
-    for(let i=0;i<6;i++)ovState.ducks.push({x:Math.random()*560+40,y:120+(i%3)*70,v:(1.4+Math.random())*(i%2?1:-1),alive:true});
+function startRide(id){
+  rideExitBtn.style.display='block';rideHud.style.display='block';
+  if(id==='carousel'){
+    ride={id,angle:Math.PI/2,speed:.35,fast:false,scared:false,prevBase:Math.PI/2};
+    player.a=ride.angle;player.pitch=0;player.x=24.5;player.y=6.55;player.eye=.88;
+    setRideHud('🎠 Ты на лошадке! Парк кружится вокруг. Мышь — осматриваться, <b>Esc/E</b> — сойти.');
+    log('🎠 '+esc(player.name)+' катается на карусели!',1);
+  }else if(id==='ferris'){
+    ride={id,theta:-Math.PI/2,phase:'ride',knocks:0,stuckDone:false,t0:0};
+    player.a=Math.PI/2;player.pitch=-.12;player.x=5.5;player.y=5.5;player.eye=.7;
+    setRideHud('🎡 Ты в кабинке, колесо поднимает тебя над парком. <b>Esc/E</b> — сойти.');
+    log('🎡 '+esc(player.name)+' поехал на колесе обозрения!',1);
+  }else if(id==='ducks'){
+    ride={id,ducks:[],hits:0,shots:0,scared:false,won:false,muzzle:0};
+    for(let i=0;i<6;i++)ride.ducks.push({x:4.3+Math.random()*2.4,row:[.48,.68,.88][i%3],
+      v:(.45+Math.random()*.45)*(i%2?1:-1),alive:true});
+    player.x=5.5;player.y=21.7;player.a=Math.PI/2;player.pitch=0;player.eye=.5;
+    setRideHud('🦆 Ты у прилавка тира. Целься мышью, <b>клик/тап — выстрел</b>. Сбей 5 уточек — мишка твой! <b>Esc/E</b> — уйти.');
+    log('🦆 '+esc(player.name)+' стреляет в тире!',1);
   }
-  if(id==='carousel'){ovTitle.textContent='🎠 Карусель';
-    ovText.textContent='Катайся… она разгоняется. Смотри на лошадок.';ovState={speed:.004,scared:false};}
-  if(id==='ferris'){ovTitle.textContent='🎡 Колесо обозрения';
-    ovText.textContent='Кабинка поднимается. Вид красивый… пока она не остановится наверху.';
-    ovState={h:0,phase:'up',knocks:0};}
+  creak();
 }
-document.getElementById('ovClose').onclick=closeOverlay;
-function closeOverlay(){overlayOpen=false;ovMode=null;overlay.style.display='none';}
-ov.addEventListener('pointerdown',e=>{
-  if(ovMode!=='ducks')return;
-  const r=ov.getBoundingClientRect();
-  const mx=(e.clientX-r.left)/r.width*640,my=(e.clientY-r.top)/r.height*400;
-  shotSnd();ovState.shots++;
-  for(const d of ovState.ducks){
-    if(d.alive&&Math.hypot(mx-d.x,my-d.y)<34){d.alive=false;ovState.hits++;quack();
-      ovText.textContent='Попал! Уточек сбито: '+ovState.hits+' / 5';
-      setTimeout(()=>{d.alive=true;d.x=d.v>0?-30:670;},1400);
-      break;}
-  }
-  // скример из-под прилавка после 3-го выстрела
-  if(ovState.shots===3&&!ovState.scared){ovState.scared=true;
-    setTimeout(()=>{jumpscare('clown');ovText.textContent='😱 КТО-ТО ВЫЛЕЗ ИЗ-ПОД ПРИЛАВКА! …он исчез. Стреляй дальше.';},350);}
-  if(ovState.hits>=5&&!ovState.won){ovState.won=true;winBear();
-    ovText.textContent='🏆 Ты выиграл плюшевого мишку! Он теперь с тобой, снизу экрана. Милый, правда?';}
-});
-function drawDuck(x,y,flip){
-  octx.save();octx.translate(x,y);octx.scale(flip?-1:1,1);
-  octx.fillStyle='#ffd60a';octx.beginPath();octx.ellipse(0,0,26,17,0,0,7);octx.fill();
-  octx.beginPath();octx.arc(20,-14,12,0,7);octx.fill();
-  octx.fillStyle='#fb8500';octx.beginPath();octx.moveTo(30,-14);octx.lineTo(46,-10);octx.lineTo(30,-6);octx.fill();
-  octx.fillStyle='#000';octx.beginPath();octx.arc(23,-17,3,0,7);octx.fill();
-  octx.fillStyle='#f4b400';octx.beginPath();octx.ellipse(-4,0,14,8,-.4,0,7);octx.fill();
-  octx.restore();
+function exitRide(){
+  if(!ride)return;
+  const id=ride.id;ride=null;
+  rideExitBtn.style.display='none';rideHud.style.display='none';
+  player.eye=.5;player.pitch=0;
+  if(id==='carousel'){player.x=24.5;player.y=8.7;player.a=-Math.PI/2;}
+  else if(id==='ferris'){player.x=5.5;player.y=8.7;player.a=-Math.PI/2;}
+  else if(id==='ducks'){player.x=5.5;player.y=20.8;player.a=Math.PI/2;}
+  log('🎈 Ты сошёл с аттракциона и снова гуляешь по парку.',1);
 }
-function drawOverlay(now){
-  if(!overlayOpen)return;
-  const t=(now-ovT)/1000;
-  octx.clearRect(0,0,640,400);
-  if(ovMode==='ducks'){
-    const g=octx.createLinearGradient(0,0,0,400);g.addColorStop(0,'#123a5c');g.addColorStop(1,'#0a5c46');
-    octx.fillStyle=g;octx.fillRect(0,0,640,400);
-    [110,180,250].forEach(y=>{octx.fillStyle='rgba(255,255,255,.25)';octx.fillRect(0,y+22,640,3);});
-    octx.fillStyle='#6d3b1f';octx.fillRect(0,322,640,78);
-    octx.fillStyle='#8a5a2b';octx.fillRect(0,322,640,12);
-    // плюшевые призы на полке
-    ['🧸','🐰','🦄','🐲'].forEach((e,i)=>{octx.font='34px serif';octx.fillText(e,60+i*150,64);});
-    ovState.ducks.forEach(d=>{if(!d.alive)return;d.x+=d.v;
-      if(d.x>680)d.x=-40;if(d.x<-40)d.x=680;
-      drawDuck(d.x,d.y+Math.sin(now*.006+d.x)*4,d.v<0);});
-    // прицел
-    octx.strokeStyle='#e63946';octx.lineWidth=2;
-    octx.beginPath();octx.arc(320,200,16,0,7);octx.stroke();
-    octx.fillStyle='#fff';octx.font='bold 18px system-ui';
-    octx.fillText('Сбито: '+ovState.hits+' / 5',16,392);
+rideExitBtn.onclick=exitRide;
+function updateRide(dt,now){
+  if(!ride)return;
+  if(ride.id==='carousel'){
+    ride.speed=Math.min(1.65,ride.speed+dt*.055); // разгоняется
+    ride.angle+=ride.speed*dt;
+    const base=ride.angle; // смотрим наружу, парк кружится; мышь добавляет свой поворот
+    player.a+=base-ride.prevBase;ride.prevBase=base;
+    player.x=24.5+Math.cos(ride.angle)*1.05;
+    player.y=5.5+Math.sin(ride.angle)*1.05;
+    player.eye=.88+Math.sin(now*.011)*.07; // лошадка вверх-вниз
+    if(ride.speed>.95&&!ride.fast){ride.fast=true;
+      setRideHud('🎠 Карусель разогналась… лошадки изменились. И смех. Откуда смех?! <b>Esc/E</b> — сойти!');}
+    if(ride.fast&&!ride.scared){ride.scared=true;laugh();
+      setTimeout(()=>{if(ride&&ride.id==='carousel')jumpscare('clown');},2600);}
+    if(ride.fast&&Math.random()<dt*.25)creak();
+  }else if(ride.id==='ferris'){
+    if(ride.phase==='ride'){
+      ride.theta+=dt*.21;
+      if(!ride.stuckDone&&ride.theta>=Math.PI/2){ // остановка на самом верху
+        ride.theta=Math.PI/2;ride.phase='stuck';ride.t0=now;ride.knocks=0;creak();
+        setRideHud('🎡 Кабинка остановилась. На самом верху. …Тихо. Слишком тихо.');}
+      if(ride.theta>Math.PI*1.5)ride.theta-=Math.PI*2; // новый круг
+    }else{ // stuck наверху
+      const t=(now-ride.t0)/1000;
+      if(t>2.2&&ride.knocks===0){ride.knocks=1;knock();setRideHud('🎡 Тук.');}
+      if(t>3.4&&ride.knocks===1){ride.knocks=2;knock();setTimeout(knock,260);
+        setRideHud('🎡 Тук. Тук. …Снаружи. На высоте.');}
+      if(t>5&&ride.knocks===2){ride.knocks=3;jumpscare('clown');
+        setRideHud('😱 ЛИЦО В ОКНЕ КАБИНКИ!');}
+      if(t>7.5){ride.phase='ride';ride.stuckDone=true;
+        setRideHud('🎡 Кабинка снова поехала вниз. Никого снаружи нет. Наверное. <b>Esc/E</b> — сойти.');}
+    }
+    player.x=5.5+Math.cos(ride.theta)*1.7; // кабинка едет по колесу в том же парке
+    player.y=5.5;
+    player.eye=2.6+Math.sin(ride.theta)*1.9; // .7 внизу .. 4.5 наверху
+  }else if(ride.id==='ducks'){
+    ride.ducks.forEach(d=>{if(!d.alive)return;d.x+=d.v*dt;
+      if(d.x>6.9){d.x=6.9;d.v=-Math.abs(d.v);}if(d.x<4.1){d.x=4.1;d.v=Math.abs(d.v);}});
   }
-  if(ovMode==='carousel'){
-    ovState.speed=Math.min(.05,ovState.speed*1.004+.00002);
-    const fast=ovState.speed>.028;
-    const g=octx.createLinearGradient(0,0,0,400);g.addColorStop(0,fast?'#2b0510':'#1c0b33');g.addColorStop(1,'#3a1c5c');
-    octx.fillStyle=g;octx.fillRect(0,0,640,400);
-    octx.fillStyle='#e63946';octx.beginPath();octx.moveTo(40,110);octx.lineTo(600,110);octx.lineTo(320,16);octx.fill();
-    octx.fillStyle='#ffd166';for(let i=0;i<14;i++){octx.beginPath();
-      octx.arc(58+i*40,112+Math.abs(i-6.5)*3,5,0,7);octx.fill();}
-    octx.fillStyle='#7b2d8b';octx.fillRect(60,330,520,26);
-    octx.fillStyle='#3a1c5c';octx.fillRect(306,110,28,224);
-    if(fast&&!ovState.scared){ovState.scared=true;laugh();
-      ovText.textContent='😱 Лошадки… у них изменились лица. И смех. Откуда смех?!';}
-    for(let i=0;i<6;i++){
-      const a=now*ovState.speed+i*1.047;
-      const x=320+Math.sin(a)*215,y=238+Math.cos(a)*26+Math.sin(now*.01+i)*7;
-      const sc=.75+.35*Math.cos(a),flip=Math.cos(a)<0;
-      octx.save();octx.translate(x,y);octx.scale((flip?-1:1)*sc,sc);
-      octx.strokeStyle='#c9a7eb';octx.lineWidth=4;
-      octx.beginPath();octx.moveTo(0,-120);octx.lineTo(0,70);octx.stroke();
-      octx.fillStyle=fast?'#8d0801':['#f2ead8','#c9a7eb','#8ecae6','#ffb4a2','#b9fbc0','#ffd6a5'][i];
-      octx.fillRect(-52,-26,104,44);                       // тело
-      octx.fillRect(34,-62,34,52);                          // шея и голова
-      octx.fillRect(-46,16,13,52);octx.fillRect(30,16,13,52); // ноги
-      octx.fillStyle='#e63946';octx.fillRect(-16,-34,40,20);  // седло
-      octx.fillStyle=fast?'#ff0':'#000';
-      octx.beginPath();octx.arc(56,-50,fast?7:4,0,7);octx.fill(); // глаз
-      if(fast){octx.fillStyle='#fff';                 // клыки
-        octx.beginPath();octx.moveTo(58,-26);octx.lineTo(66,-26);octx.lineTo(62,-8);octx.fill();
-        octx.beginPath();octx.moveTo(44,-26);octx.lineTo(50,-26);octx.lineTo(47,-12);octx.fill();}
-      octx.restore();
+}
+function shoot(e){
+  if(!ride||ride.id!=='ducks'||!started)return;
+  shotSnd();ride.shots++;ride.muzzle=performance.now();
+  let ax=W/2,ay=H/2; // прицел по центру при захвате мыши
+  if(document.pointerLockElement!==cv&&e&&e.clientX!==undefined){
+    ax=e.clientX/innerWidth*W;ay=e.clientY/innerHeight*H;}
+  const horizon=H/2+player.pitch*H*.55;
+  let best=null,bestD=1e9;
+  ride.ducks.forEach(d=>{if(!d.alive)return;
+    const p=project(d.x,24.15);if(!p)return;
+    const sy=horizon+(player.eye-d.row)*p.size;
+    const dd=Math.hypot(ax-p.sx,ay-sy);
+    if(dd<Math.max(36,p.size*.17)&&dd<bestD){best=d;bestD=dd;}});
+  if(best){best.alive=false;ride.hits++;quack();
+    setRideHud('🦆 Попал! Уточек сбито: <b>'+ride.hits+' / 5</b>. Клик — выстрел, <b>Esc/E</b> — уйти.');
+    setTimeout(()=>{best.alive=true;best.x=best.v>0?4.15:6.85;},1500);}
+  if(ride.shots===3&&!ride.scared){ride.scared=true; // скример из-под прилавка
+    setTimeout(()=>{jumpscare('clown');
+      if(ride&&ride.id==='ducks')setRideHud('😱 КТО-ТО ВЫЛЕЗ ИЗ-ПОД ПРИЛАВКА! …он исчез. Стреляй дальше.');},350);}
+  if(ride.hits>=5&&!ride.won){ride.won=true;winBear();
+    setRideHud('🏆 Ты выиграл плюшевого мишку! Он с тобой, снизу экрана. Милый, правда? <b>Esc/E</b> — уйти.');}
+}
+// передний план катания: то, что видишь с лошадки / из кабинки / с ружьём
+function drawRideForeground(now){
+  if(!ride)return;
+  if(ride.id==='carousel'){
+    // полосатый навес карусели над головой + гирлянда
+    for(let i=0;i<12;i++){ctx.fillStyle=i%2?'rgba(241,91,181,.92)':'rgba(230,57,70,.92)';
+      ctx.beginPath();ctx.moveTo(i*W/12,0);ctx.lineTo((i+1)*W/12,0);
+      ctx.lineTo((i+.5)*W/12,64+Math.sin(now*.01+i)*4);ctx.fill();}
+    for(let i=0;i<16;i++){ctx.fillStyle=['#ffd166','#2a9d8f','#f15bb5'][i%3];
+      ctx.globalAlpha=.55+.45*Math.sin(now*.008+i*1.3);
+      ctx.beginPath();ctx.arc(30+i*(W-60)/15,72+Math.sin(i*1.1)*7,6,0,7);ctx.fill();}
+    ctx.globalAlpha=1;
+    if(ride.fast){ctx.strokeStyle='rgba(255,255,255,.28)';ctx.lineWidth=3; // ветер от скорости
+      for(let i=0;i<7;i++){const yy=90+((i*83+now*.55)%(H-180));
+        ctx.beginPath();ctx.moveTo(i%2?0:W,yy);ctx.lineTo(i%2?130:W-130,yy+14);ctx.stroke();}}
+    // голова твоей лошадки снизу, качается в такт
+    const bob=Math.sin(now*.011)*13,cx=W/2,cy=H+58+bob;
+    ctx.fillStyle=ride.fast?'#5c0a12':'#f2ead8';
+    ctx.beginPath();ctx.ellipse(cx,cy,92,150,-.18,0,7);ctx.fill();       // шея/голова
+    ctx.beginPath();ctx.moveTo(cx-58,cy-128);ctx.lineTo(cx-34,cy-196);ctx.lineTo(cx-8,cy-132);ctx.fill(); // ухо
+    ctx.beginPath();ctx.moveTo(cx+16,cy-138);ctx.lineTo(cx+48,cy-198);ctx.lineTo(cx+66,cy-128);ctx.fill();
+    ctx.fillStyle='#3a1c5c'; // грива
+    for(let i=0;i<6;i++){ctx.beginPath();ctx.ellipse(cx+62-i*4,cy-118+i*34,20,34,.35,0,7);ctx.fill();}
+    ctx.fillStyle=ride.fast?'#ffe600':'#000';
+    ctx.beginPath();ctx.arc(cx-38,cy-92,ride.fast?11:8,0,7);ctx.fill();   // глаз
+    if(ride.fast){ctx.fillStyle='#fff';ctx.beginPath();                    // клык
+      ctx.moveTo(cx-84,cy-18);ctx.lineTo(cx-64,cy-14);ctx.lineTo(cx-76,cy+22);ctx.fill();}
+    ctx.strokeStyle='#8a5a2b';ctx.lineWidth=7;                              // поводья
+    ctx.beginPath();ctx.moveTo(cx-70,cy-30);ctx.quadraticCurveTo(cx-190,H-30,cx-260,H+10);ctx.stroke();
+    ctx.beginPath();ctx.moveTo(cx+40,cy-16);ctx.quadraticCurveTo(cx+190,H-30,cx+260,H+10);ctx.stroke();
+    ctx.fillStyle='rgba(123,45,139,.85)';ctx.fillRect(0,H-26,W,26);       // край платформы
+    ctx.fillStyle='rgba(0,0,0,.4)';for(let i=0;i<12;i++)ctx.fillRect(i*W/12,H-26,4,26);
+  }else if(ride.id==='ferris'){
+    // рама твоей кабинки вокруг экрана, парк внизу
+    const sway=Math.sin(now*.0016)*7;
+    ctx.fillStyle='#6d3b1f';
+    ctx.fillRect(0,0,54,H);ctx.fillRect(W-54,0,54,H);ctx.fillRect(0,0,W,44);ctx.fillRect(0,H-74,W,74);
+    ctx.fillStyle='#8a5a2b';ctx.fillRect(54,44,10,H-118);ctx.fillRect(W-64,44,10,H-118);
+    ctx.fillRect(0,44,W,9);ctx.fillRect(0,H-83,W,9);
+    ctx.fillRect(W/2-5+sway*.4,44,10,H-118); // стойка окна качается
+    ctx.fillStyle='rgba(180,220,255,.07)';ctx.fillRect(64,53,W-128,H-136); // стекло
+    ctx.strokeStyle='rgba(255,255,255,.16)';ctx.lineWidth=16;
+    ctx.beginPath();ctx.moveTo(W*.68,60);ctx.lineTo(W*.44,H-100);ctx.stroke();
+    // лампочка под потолком кабинки
+    ctx.strokeStyle='#2b1a12';ctx.lineWidth=4;
+    ctx.beginPath();ctx.moveTo(W/2,44);ctx.lineTo(W/2+sway,104);ctx.stroke();
+    ctx.fillStyle='#ffd166';ctx.globalAlpha=.65+.35*Math.sin(now*.007);
+    ctx.beginPath();ctx.arc(W/2+sway,116,13,0,7);ctx.fill();ctx.globalAlpha=1;
+    ctx.fillStyle='#4a2170';ctx.fillRect(90,H-74,W-180,20); // скамейка
+    if(ride.phase==='stuck'&&ride.knocks>=3){ // лицо снаружи правого окна
+      const fx=W-150,fy=H*.42;
+      ctx.fillStyle='rgba(242,234,216,.94)';
+      ctx.beginPath();ctx.ellipse(fx,fy,62,84,0,0,7);ctx.fill();
+      ctx.fillStyle='#000';[-1,1].forEach(d=>{ctx.beginPath();
+        ctx.ellipse(fx+d*25,fy-24,11,18,0,0,7);ctx.fill();});
+      ctx.beginPath();ctx.ellipse(fx,fy+40,30,24,0,0,7);ctx.fill();
+      ctx.fillStyle='#e63946';ctx.beginPath();ctx.arc(fx,fy+8,13,0,7);ctx.fill();
+      ctx.fillStyle='rgba(242,234,216,.9)'; // ладонь на стекле
+      ctx.beginPath();ctx.ellipse(fx-92,fy+66,26,34,.4,0,7);ctx.fill();
+      for(let i=0;i<4;i++){ctx.beginPath();
+        ctx.ellipse(fx-116+i*17,fy+24-Math.abs(i-1.5)*5,7,22,(i-1.5)*.22,0,7);ctx.fill();}
     }
-    if(fast&&Math.random()<.01)creak();
-  }
-  if(ovMode==='ferris'){
-    const st=ovState;
-    if(st.phase==='up'){st.h=Math.min(1,st.h+.0016);if(st.h>=1){st.phase='stuck';st.t0=now;
-      ovText.textContent='Кабинка остановилась. На самом верху. …Тихо. Слишком тихо.';creak();}}
-    if(st.phase==='stuck'){
-      const dt=(now-st.t0)/1000;
-      if(dt>2.2&&st.knocks===0){st.knocks=1;knock();ovText.textContent='Тук.';}
-      if(dt>3.4&&st.knocks===1){st.knocks=2;knock();setTimeout(knock,260);
-        ovText.textContent='Тук. Тук. …Снаружи. На высоте.';}
-      if(dt>5&&st.knocks===2){st.knocks=3;jumpscare('clown');
-        ovText.textContent='😱 ЛИЦО В ОКНЕ КАБИНКИ!';}
-      if(dt>7.5){st.phase='down';ovText.textContent='Кабинка снова поехала вниз. Никого снаружи нет. Наверное.';}
-    }
-    if(st.phase==='down')st.h=Math.max(0,st.h-.0022);
-    // вид из кабинки: парк внизу, лампочки
-    const g=octx.createLinearGradient(0,0,0,400);g.addColorStop(0,'#0a0418');g.addColorStop(1,'#33104d');
-    octx.fillStyle=g;octx.fillRect(0,0,640,400);
-    octx.fillStyle='#f6ecd2';octx.beginPath();octx.arc(540,64,30,0,7);octx.fill();
-    const groundY=400-st.h*230;
-    octx.fillStyle='#140a24';octx.fillRect(0,groundY,640,400-groundY);
-    const cols=['#ffd166','#f15bb5','#2a9d8f','#e63946'];
-    for(let i=0;i<90;i++){octx.fillStyle=cols[i%4];octx.globalAlpha=.5+.5*Math.sin(now*.005+i);
-      octx.fillRect((i*67)%640,groundY+14+(i*41)%Math.max(20,360-groundY),4,4);}
-    octx.globalAlpha=1;
-    // рама окна кабинки
-    octx.strokeStyle='#8a5a2b';octx.lineWidth=22;octx.strokeRect(11,11,618,378);
-    octx.lineWidth=8;octx.beginPath();octx.moveTo(320,0);octx.lineTo(320,400);octx.stroke();
-    if(st.knocks>=3&&st.phase==='stuck'){ // силуэт лица за стеклом
-      octx.fillStyle='rgba(242,234,216,.92)';
-      octx.beginPath();octx.ellipse(468,180,54,72,0,0,7);octx.fill();
-      octx.fillStyle='#000';[-1,1].forEach(d=>{octx.beginPath();
-        octx.ellipse(468+d*22,158,9,15,0,0,7);octx.fill();});
-      octx.beginPath();octx.ellipse(468,216,26,20,0,0,7);octx.fill();
-      octx.fillStyle='#e63946';octx.beginPath();octx.arc(468,190,11,0,7);octx.fill();
-    }
-    octx.fillStyle='#ffd166';octx.font='bold 17px system-ui';
-    octx.fillText('Высота: '+Math.round(st.h*42)+' м',22,384);
+  }else if(ride.id==='ducks'){
+    // ружьё снизу справа + прицел
+    const kick=performance.now()-ride.muzzle<110?16:0;
+    ctx.save();ctx.translate(W*.72,H+30+kick);ctx.rotate(-.5);
+    ctx.fillStyle='#4a2c14';ctx.fillRect(-26,-190,52,210);       // приклад/цевьё
+    ctx.fillStyle='#6d3b1f';ctx.fillRect(-20,-190,40,120);
+    ctx.fillStyle='#22262e';ctx.fillRect(-11,-430,22,260);       // ствол
+    ctx.fillStyle='#3a4150';ctx.fillRect(-11,-430,7,260);
+    ctx.fillStyle='#ffd166';ctx.fillRect(-3,-448,6,18);         // мушка
+    if(kick){ctx.fillStyle='rgba(255,209,102,.95)';
+      ctx.beginPath();ctx.moveTo(0,-452);ctx.lineTo(-34,-512);ctx.lineTo(-8,-492);
+      ctx.lineTo(4,-548);ctx.lineTo(16,-492);ctx.lineTo(38,-514);ctx.closePath();ctx.fill();}
+    ctx.restore();
+    ctx.strokeStyle='#e63946';ctx.lineWidth=3;
+    ctx.beginPath();ctx.arc(W/2,H/2,24,0,7);ctx.stroke();
+    ctx.beginPath();ctx.moveTo(W/2-38,H/2);ctx.lineTo(W/2-12,H/2);
+    ctx.moveTo(W/2+12,H/2);ctx.lineTo(W/2+38,H/2);
+    ctx.moveTo(W/2,H/2-38);ctx.lineTo(W/2,H/2-12);
+    ctx.moveTo(W/2,H/2+12);ctx.lineTo(W/2,H/2+38);ctx.stroke();
+    ctx.fillStyle='#fff';ctx.font='bold 30px system-ui';ctx.textAlign='center';
+    ctx.fillText('🦆 '+ride.hits+' / 5',W/2,52);
   }
 }
 // ---------- плюшевый мишка ----------
 const bearCv=document.getElementById('bear'),bctx=bearCv.getContext('2d');
 function drawBear(scary){
-  bctx.clearRect(0,0,220,190);
+  bctx.setTransform(2,0,0,2,0,0);bctx.clearRect(0,0,220,190);
   bctx.fillStyle='#8a5a2b';
   [-1,1].forEach(d=>{bctx.beginPath();bctx.arc(110+d*52,42,26,0,7);bctx.fill();
     bctx.fillStyle='#c89b6a';bctx.beginPath();bctx.arc(110+d*52,42,13,0,7);bctx.fill();bctx.fillStyle='#8a5a2b';});
@@ -593,10 +819,10 @@ let lastT=performance.now();
 function loop(now){
   requestAnimationFrame(loop);
   const dt=Math.min(.05,(now-lastT)/1000);lastT=now;
-  if(started&&!overlayOpen)move(dt);
+  if(started&&!ride)move(dt);
+  if(started&&ride)updateRide(dt,now);
   render(now);
-  drawOverlay(now);
-  const a=started&&!overlayOpen?nearAttraction():null;
+  const a=started&&!ride?nearAttraction():null;
   if(a){promptEl.style.display='block';
     promptEl.innerHTML=a.name+'<br><b>E</b> — '+(a.id==='maze'?'войти':'кататься/играть (бесплатно)');}
   else promptEl.style.display='none';
