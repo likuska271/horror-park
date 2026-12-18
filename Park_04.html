@@ -35,7 +35,7 @@
 #joy{position:fixed;left:18px;bottom:120px;width:118px;height:118px;border-radius:50%;border:2px solid rgba(255,209,102,.6);background:rgba(255,255,255,.06);z-index:7;display:none;touch-action:none}
 #joyKnob{position:absolute;left:39px;top:39px;width:40px;height:40px;border-radius:50%;background:rgba(255,209,102,.75)}
 #actBtn{position:fixed;right:22px;bottom:132px;width:76px;height:76px;border-radius:50%;border:2px solid #ffd166;background:rgba(230,57,70,.75);color:#fff;font-size:26px;z-index:7;display:none}
-@media(pointer:coarse){#joy,#actBtn{display:block}#chat{bottom:250px;width:56vw}#chatLog{height:56px}}
+@media(pointer:coarse){#joy{display:block}#actBtn.show{display:block}#chat{bottom:250px;width:56vw}#chatLog{height:56px}}
 #world,#shade{position:fixed;inset:0;width:100%;height:100%}#game{image-rendering:auto}#shade{z-index:2;pointer-events:none;background:radial-gradient(ellipse,#0000 40%,#02031199)}
 .intro .panel,.intro #joy,.intro #soundBtn,.intro #actBtn{display:none!important}
 #start{background:linear-gradient(90deg,#030711f5,#050915bb 28%,transparent 68%),linear-gradient(0deg,#06071198,transparent 30%);text-align:left;align-items:start;padding-left:8vw;gap:0}
@@ -75,7 +75,7 @@ body:has(#rideExit[style*="block"]) #hud,body:has(#rideExit[style*="block"]) #ch
 body.darkmaze #hud,body.darkmaze #chat:not(:focus-within){display:none}
 #world,#hud,#rideHud{pointer-events:none}#game{outline:none;cursor:grab}#game:active{cursor:grabbing}body:not(.intro) #shade{display:none}#stride{display:none}
 @media(pointer:coarse){body:not(.intro):not(:has(#rideExit[style*="block"])) #stride{display:flex;position:fixed;right:11px;bottom:5px;gap:4px;z-index:11}#stride button{padding:9px 10px;background:#0a101dc4;color:#ffe1a0;border:1px solid #ffe1a080;border-radius:20px;touch-action:none;user-select:none}#stride button:active{background:#9e3325}#chat{width:min(36vw,calc(100vw - 245px))}}
-body.fishing #hud,body.fishing #voicePanel,body.fishing #chat,body.fishing #joy,body.fishing #bear,body.fishing #gift,body.fishing #actBtn{display:none!important}
+body.fishing #hud,body.fishing #voicePanel,body.fishing #chat,body.fishing #joy,body.fishing #bear,body.fishing #gift{display:none!important}
 body.fishing #rideHud{bottom:3%;max-width:95vw;width:max-content;background:#06131ce6;color:#e3fcff;letter-spacing:.15px}
 body.fishing #game{cursor:crosshair}
 
@@ -116,7 +116,7 @@ body.fishing #game{cursor:crosshair}
 <button id="micBtn" type="button" aria-pressed="false" title="Включить или выключить микрофон">🎙️ Мик: выкл</button>
 <div id="voiceStatus">Голос слышно только рядом</div><div id="voiceList"></div></div>
 <div id="chat" class="panel"><div id="chatLog"></div><input id="chatInput" placeholder="Написать друзьям… (Enter)" maxlength="200"></div>
-<div id="toasts" aria-live="polite"></div><div id="stride"><button id="runBtn" type="button">Бег</button><button id="lowBtn" type="button">Присесть</button><button id="upBtn" type="button">Прыжок</button></div><div id="joy"><div id="joyKnob"></div></div><button id="actBtn" type="button" aria-label="Сесть на аттракцион">E<small>сесть</small></button>
+<div id="toasts" aria-live="polite"></div><div id="stride"><button id="runBtn" type="button">Бег</button><button id="lowBtn" type="button">Присесть</button><button id="upBtn" type="button">Прыжок</button></div><div id="joy"><div id="joyKnob"></div></div><button id="actBtn" type="button" aria-label="Сесть на аттракцион">E<small>Сесть</small></button>
 <canvas id="bear" width="440" height="380" style="width:220px;height:190px"></canvas><div id="flash"></div>
 <button id="rideExit">Сойти ✕ (Esc)</button><div id="rideHud" class="panel"></div>
 <div id="start"><section><small>✦ &nbsp; НОЧНОЙ СЕАНС &nbsp; ✦</small><h1>ПАРК<br><span>СТРАХА</span></h1>
@@ -2598,6 +2598,13 @@ function loop(now){
   if(started&&ride)updateRide(dt,now);
   if(document.hidden)return;render(now);boothTimeline(now);
   const a=started&&!ride&&!inMaze?nearAttraction():null;
+  const canAct=started&&panel.hidden&&(!!ride||(a&&!(a.id==='maze'&&player.y>17.28)));
+  const actBtn=document.getElementById('actBtn');
+  actBtn.classList.toggle('show',!!canAct);
+  if(canAct){const lbl=ride?'Сойти':a.id==='ducks'?'Играть':a.id==='fish'?'Ловить':a.id==='maze'?'Войти':'Сесть';
+    if(actBtn.dataset.lbl!==lbl){actBtn.dataset.lbl=lbl;
+      actBtn.innerHTML='E<small>'+lbl+'</small>';
+      actBtn.setAttribute('aria-label',ride?'Сойти с аттракциона':a.id==='ducks'?'Играть в тир с уточками':a.id==='fish'?'Ловить рыбу':a.id==='maze'?'Войти в комнату страха':'Сесть на аттракцион');}}
   if(a&&!(a.id==='maze'&&player.y>17.28)){promptEl.style.display='block';
     promptEl.innerHTML=a.name+'<br><b>E</b> — '+description(a);}
   else promptEl.style.display='none';
