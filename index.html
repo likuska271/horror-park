@@ -1951,16 +1951,123 @@ for(let {x,y:z} of decor.filter(o=>o.t==='tent')){
  box(x,.55,z+1.08,1.27,.064,.26,red)
 }
 let ducks=[];for(let i=0;i<6;i++){ducks.push(group());ball(0,0,0,.145,.093,.074,gold,1.23);ball(.09,.084,0,.076,.076,.065,gold,1.28);box(.163,.072,0,.078,.037,.064,red,1.4);ball(.105,.1,-.06,.014,.015,.013,black)}
-const mask=group(),bone=0xd6c4a4;
-ball(0,0,0,.205,.28,.18,bone,.85);ball(0,-.074,.167,.112,.119,.022,0x100407);
+function createClown(T,scene){
+const V=T.Vector3,pi=Math.PI,tau=2*pi,{sin,cos}=Math;
+const mat=new T.ShaderMaterial({side:T.DoubleSide,vertexShader:`
+attribute vec3 tint;attribute float emit;varying vec3 C,N,P; varying float E;
+void main(){C=tint;E=emit;N=normalMatrix*normal;P=(modelViewMatrix*vec4(position,1.)).xyz;gl_Position=projectionMatrix*vec4(P,1.);}`,fragmentShader:`
+varying vec3 C,N,P; varying float E;
+void main(){
+vec3 n=normalize(N),v=normalize(-P),l=normalize(vec3(-.48,.76,.49));
+float a=max(0.,dot(n,l)),b=max(0.,dot(n,normalize(vec3(.71,-.51,.45))));
+vec3 c=C*(vec3(.18,.16,.22)+a*vec3(.95,.97,1.04)+b*vec3(.86,.27,.15));
+c+=vec3(.2,.48,.59)*pow(max(0.,1.-abs(dot(n,v))),3.)*max(0.,n.x+.35);
+c+=.11*pow(max(0.,dot(n,normalize(v+l))),32.);
+if(E>0.)c=mix(c,C*E,min(1.,E*.59));
+gl_FragColor=vec4(c,1.);}`});
+let batch;const all=[],pink=0xff3159,gold=0xffb34d,ice=0x44faff,cream=0xffe6ad,red=0xb51b37,black=0x141626,brass=0xb87935;
+function group(x=0,y=0,z=0,parent=scene){let g=new T.Group();g.position.set(x,y,z);parent.add(g);all.push(batch={g,p:[],n:[],c:[],e:[],l:[],b:[],s:[]});return g}
+function finish(b){for(let j of [0,1]){if(j||!b.p.length)continue;let geo=new T.BufferGeometry();function att(k,a,n=3){geo.setAttribute(k,new T.Float32BufferAttribute(a,n))}
+att('position',j?b.l:b.p);att('tint',j?b.b:b.c);if(j)att('radius',b.s,1);else{att('normal',b.n);att('emit',b.e,1)}
+b.g.add(new T.Mesh(geo,mat))}}
+const cube=new T.BoxGeometry(),sphere=new T.SphereGeometry(1,10,7),cyl=new T.CylinderGeometry(1,1,1,9),cone=new T.ConeGeometry(1,1,9),q=new T.Quaternion(),Y=new V(0,1,0),tmp=new V();
+function rgb(c){return [(c>>16)/255,(c>>8&255)/255,(c&255)/255]}
+function shape(geo,x,y,z,w,h,d,c,e=0,rot){let b=batch,{position:p,normal:n}=geo.attributes,[R,G,B]=rgb(c);
+for(let i=0;i<geo.index.count;i++){let k=geo.index.array[i];tmp.fromBufferAttribute(p,k);tmp.set(tmp.x*w,tmp.y*h,tmp.z*d);if(rot)tmp.applyQuaternion(rot);b.p.push(tmp.x+x,tmp.y+y,tmp.z+z);tmp.fromBufferAttribute(n,k);if(rot)tmp.applyQuaternion(rot);b.n.push(tmp.x,tmp.y,tmp.z);b.c.push(R,G,B);b.e.push(e)}}
+function box(...a){shape(cube,...a)}function ball(...a){shape(sphere,...a)}
+function rod(a,b,w,c,e=0){let v=new V(...b).sub(new V(...a)),h=v.length();q.setFromUnitVectors(Y,v.normalize());shape(cyl,...a.map((x,i)=>(x+b[i])/2),w,h,w,c,e,q)}
+const mask=group(),bone=0xe5dac3,ink=0x100b15,wine=0x811123;
+const head=group(0,0,0,mask);
+const axis=new V(0,0,1);
+function oval(x,y,z,a,b,d,c,rot=0,e=0){shape(sphere,x,y,z,a,b,d,c,e,new T.Quaternion().setFromAxisAngle(axis,rot))}
+function tube(pts,w,c,down=1){
+ const path=new T.CatmullRomCurve3(pts.map(p=>new V(...p)));
+ const g=new T.TubeGeometry(path,Math.max(7,pts.length*2),w,7,false);
+ let pos=g.attributes.position;
+ for(let i=0;i<pos.count;i++){
+ let t=g.attributes.uv.getX(i),v=path.getPointAt(t),a=1-(1-down)*t;
+ let b=new V().fromBufferAttribute(pos,i).sub(v).multiplyScalar(a).add(v);pos.setXYZ(i,b.x,b.y,b.z)}
+ shape(g,0,0,0,1,1,1,c)
+}
+function skin(rows,c,N=44){
+ let pos=[],idx=[];
+ rows.forEach(([y,w,d,z=0],i)=>{for(let j=0;j<N;j++){
+ let a=tau*j/N;pos.push(w*sin(a),y,z+d*cos(a));
+ let k=i*N+j,l=i*N+(j+1)%N;if(i)idx.push(k-N,l-N,k,k,l-N,l)
+ }});
+ let g=new T.BufferGeometry();g.setAttribute('position',new T.Float32BufferAttribute(pos,3));g.setIndex(idx);g.computeVertexNormals();shape(g,0,0,0,1,1,1,c)
+}
+skin([[-.274,.006,.02,.061],[-.263,.059,.071,.061],[-.222,.106,.114,.04],[-.144,.146,.15,.005],[-.09,.164,.163],[-.026,.196,.173],[.018,.194,.169],[.07,.185,.157],[.115,.186,.166],[.164,.183,.16],[.217,.156,.141],[.256,.112,.103],[.284,.058,.055],[.29,.001,.001]],bone)
 for(let s of [-1,1]){
-ball(.089*s,.065,.147,.079,.077,.034,0x11080e);ball(.089*s,.066,.187,.017,.023,.013,pink,1.65);ball(.089*s,.072,.199,.006,.007,.005,cream,1.45);
-for(let i=0;i<5;i++)shape(cone,(i-2)*.032,-.078+.074*s,.193,.018,-s*.077,.012,cream);
-rod([s*.095,-.08,.17],[s*.159,-.008,.109],.016,red);
-for(let i=0;i<6;i++)ball(s*(.19+.03*sin(i)),.012+.039*i,-.044,.088,.087,.081,0x8e1220)}
-ball(0,.007,.19,.042,.044,.038,red,1.13);shape(cone,0,.35,0,.132,.307,.13,black);ball(0,.51,0,.034,.034,.034,red);
-ball(0,-.47,-.07,.364,.292,.143,0x18111b);
-const hands=group();for(let s of [-1,1]){ball(.33*s,0,0,.086,.049,.09,bone);for(let i=-2;i<=2;i++)rod([.33*s+.032*i,.027,.014],[.33*s+.036*i,-.091+.01*Math.abs(i),.079],.014,bone)}
+ const line=(arr,w,c,k)=>tube(arr.map(([x,y,z])=>[s*x,y,z]),w,c,k);
+ oval(s*.182,-.006,-.018,.029,.054,.03,bone,s*.21);
+ oval(s*.189,-.006,.002,.014,.032,.013,0x743534,s*.2);
+ oval(s*.132,-.023,.113,.063,.034,.036,bone,s*.42);
+ oval(s*.088,.057,.137,.083,.059,.036,ink,s*.27);
+ oval(s*.084,.047,.165,.034,.031,.023,0x451220);
+ oval(s*.084,.047,.183,.019,.019,.009,0xff8a30,0,1.3);
+ oval(s*.084,.047,.191,.009,.012,.003,0x0b0611);
+ oval(s*.079,.053,.195,.004,.004,.002,0xffffef,0,1.85);
+ line([[.018,.081,.167],[.065,.104,.169],[.12,.13,.129],[.151,.155,.091]],.014,ink,.05);
+ line([[.089,.094,.154],[.099,.147,.138],[.088,.199,.135]],.018,wine,.02);
+ for(let i=0;i<3;i++)line([[.059+i*.024,.013,.164-i*.006],[.063+i*.024,-.009,.171-i*.009],[.057+i*.024,-.044+i*.012,.17-i*.009]],.004-i*.0005,ink,.07);
+ line([[.018,.072,.169],[.055,.112,.167],[.091,.131,.147]],.008,bone,.09);
+ for(let i=0;i<14;i++){
+ let h=i/13,a=.15+.026*sin(i*8),y=.16-h*.247;
+ line([[.14,y,-.066],[.207+.038*sin(i*4),y+.034,-.061+.04*cos(i*7)],[.253+.051*cos(i*2),y+.09-.17*h,-.085],[.243+.06*cos(i*2),y+.141-.27*h,-.059]],.032,[0x480d20,0x811323,0xb22121][i%3],.016)
+ }
+}
+oval(0,.016,.169,.034,.072,.038,bone);
+oval(0,-.013,.216,.047,.04,.043,0xba111e);
+oval(-.014,.003,.254,.012,.006,.003,0xff8d7e,.35);
+function grin(u,side,z=0){
+ let a=Math.abs(u),y=-.141+.115*u*u+u*.012+side*.073*Math.pow(Math.max(0,1-u*u),.69);
+ return [.166*u,y,.187-.075*u*u+.014*side+z]
+}
+for(let s of [-1,1]){
+ let pts=Array.from({length:43},(_,i)=>grin(i/21-1,s));
+ tube(pts,.017,0x670b1b);tube(pts.map(([x,y,z])=>[x,y,z+.01]),.0095,0xb52128);
+ for(let i=-8;i<=8;i++){
+ let u=i/9+(s===1?0:.027),[x,y,z]=grin(u,s,.003);
+ let h=(.034+.017*cos(i*7+s)+.04*(Math.abs(i)===5))*(1-u*u*.69),w=.0088;
+ tube([[x,y,z],[x-u*.002,y-s*h*.41,z+.004],[x-u*.006+.002*sin(i),y-s*h,z-.009]],w,i%3===0?0xc6a06b:0xf9dfaa,.06)
+ }
+}
+for(let i=0;i<42;i++){
+ let a=i/21-1,b=(i+1)/21-1,pts=[grin(a,-1),grin(b,-1),grin(b,1),grin(a,1)];
+ let geo=new T.BufferGeometry();geo.setAttribute('position',new T.Float32BufferAttribute(pts.flat(),3));geo.setIndex([0,1,2,2,3,0]);geo.computeVertexNormals();shape(geo,0,0,-.003,1,1,1,0x09040a)
+}
+for(let s of [-1,1])tube([[s*.157,-.04+s*.012,.118],[s*.17,-.015+s*.012,.107],[s*.175,.008,.087]],.012,wine,.02);
+let hat=group(-.054,.242,0,head);hat.rotation.z=.26;
+shape(cyl,0,0,0,.146,.018,.137,ink);
+shape(new T.CylinderGeometry(.113,.087,.148,32),0,.074,0,1,1,1,ink);
+shape(cyl,0,.034,0,.098,.039,.096,wine);
+shape(cyl,0,.152,0,.118,.008,.118,0xaa773b);
+for(let i=0;i<12;i++)oval(.096*sin(i*tau/12),.034,.096*cos(i*tau/12),.006,.006,.006,0xd99045)
+let coat=group(0,0,0,mask);
+skin([[-.69,.303,.148,-.07],[-.46,.354,.17,-.07],[-.407,.322,.155,-.07],[-.32,.128,.121,-.07],[-.2,.087,.08,-.07]],0x251427);
+for(let i=0;i<32;i++){
+ let a=i*tau/32,x=.251*sin(a),z=.193*cos(a)-.024;
+ oval(x,-.335-.022*cos(a),z,.037,.078,.049,i%2?0xa48068:bone,-.57*sin(a));
+ oval(x*.88,-.293,z*.84,.034,.048,.041,i%2?bone:0x937265,-.57*sin(a))
+}
+for(let i=0;i<3;i++)oval(0,-.434-i*.098,.107,.041,.041,.04,wine)
+const hands=group();
+for(let s of [-1,1]){
+ oval(s*.32,0,-.021,.067,.077,.055,bone,s*.26);
+ for(let i=-2;i<=2;i++){
+ let x=.32+i*.025,d=.13-.014*Math.abs(i);
+ tube([[s*x,.03,.004],[s*(x+i*.006),-.017,.067],[s*(x+i*.009),-d*.68,.089],[s*(x+i*.007),-d,.069]],.016,bone,.63);
+ tube([[s*(x+i*.007),-d+.017,.083],[s*(x+i*.007),-d,.076],[s*(x+i*.006),-d-.021,.05]],.011,ink,.05)
+ }
+}
+
+all.forEach(finish);
+function animate(t){head.rotation.z=.095*Math.sin(2*t)+.21*Math.pow(Math.max(0,Math.sin(t*2.7)),18);head.rotation.y=.07*Math.sin(t*1.7);head.rotation.x=.06*Math.sin(2.5*t);}
+return {mask,hands,animate}
+}
+const {mask,hands,animate:animateClown}=createClown(T,scene);
+const bone=0xd6c4a4;
 const hole=group(),splinters=group(0,0,0,hole);
 const dark=0x060609;
 uniforms.breach={value:new T.Vector4(0,0,0,0)};
@@ -2006,6 +2113,7 @@ const shadow=new T.Mesh(new T.PlaneGeometry(.94,2.4),new T.MeshBasicMaterial({ma
 const otherCorners=[{x:22,z:25.49,from:21.5,side:1},{x:26,z:27.5,from:26.5,side:-1}];
 let visit=0,wall=null,next=0,lastStep=-1,retreat=-1,seenCorner=false;
 function horror(t){
+ animateClown(t);
  uniforms.breach.value.w=0;mask.visible=hands.visible=arm.visible=hole.visible=shadow.visible=false;for(let o of debris)o.visible=false;
  if(haunt){let m=haunt,k=t-m.time;
  if(m.id==='ducks'||m.id==='ferris'){
