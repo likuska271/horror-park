@@ -2468,26 +2468,27 @@ const people=new Map();
 const looks=[[0,1,2,3,4],[0xffd5b1,0xd99065,0x985e45,0x63372a],[0x2d1f25,0x884327,0xffcb74,0xad2442,0xb998ec,0xf6f2e5],[0xb62b3e,0x467cbe,0x237974,0xf19631,0xc0a1dd,0x272433],[0x282639,0x416084,0x83775c,0x4c3730,0x87314b,0xe9ddd1],[0xefdfca,0x292431,0xb72d3e,0x438075,0xe49336,0x678fd3]];
 function suited(a){return looks.map((row,i)=>Number.isInteger(a?.[i])&&row[a[i]]!==undefined?a[i]:[2,0,1,0,0,0][i])}
 try{player.look=suited(JSON.parse(localStorage.parkStyle))}catch{player.look=suited()}
-const outfitMat=shader(`attribute vec3 tint; varying vec3 c;void main(){vec3 n=normalize(normalMatrix*normal);c=tint*(.61+.45*max(0.,dot(n,normalize(vec3(-.5,.85,.55)))))+vec3(.11,.18,.24)*pow(1.-abs(n.z),3.);gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.);}`,`varying vec3 c;void main(){gl_FragColor=vec4(c,1.);}`);
+// Кожа (emit=1) — плоским одним цветом: лицо из двух сфер, от направленного света лоб был темнее щёк и виден шов.
+const outfitMat=shader(`attribute vec3 tint;attribute float emit;varying vec3 c;void main(){vec3 n=normalize(normalMatrix*normal);c=emit>.5?tint*.93:tint*(.61+.45*max(0.,dot(n,normalize(vec3(-.5,.85,.55)))))+vec3(.11,.18,.24)*pow(1.-abs(n.z),3.);gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.);}`,`varying vec3 c;void main(){gl_FragColor=vec4(c,1.);}`);
 function person(p,parent){
  let [style,skin,hair,top,pants,shoes]=suited(p.look).map((n,i)=>looks[i][n]);
  const o=group(0,0,0,parent),legs=[],dark=0x211c28,white=0xffefda;
  function end(){let b=all.pop();finish(b);b.g.children.at(-1).material=outfitMat}
- function oval(x,y,z,w,h,d,c,a=0){shape(sphere,x,y,z,w,h,d,c,0,new T.Quaternion().setFromAxisAngle(new V(0,0,1),a))}
- function band(y,a,b,h,c,z=.72){shape(new T.CylinderGeometry(a,b,h,16),0,y,0,1,1,z,c)}
+ function oval(x,y,z,w,h,d,c,a=0,e=0){shape(sphere,x,y,z,w,h,d,c,e,new T.Quaternion().setFromAxisAngle(new V(0,0,1),a))}
+ function band(y,a,b,h,c,z=.72,e=0){shape(new T.CylinderGeometry(a,b,h,16),0,y,0,1,1,z,c,e)}
  band(.558,.113,.095,.154,top);band(.652,.086,.113,.036,top);band(.483,.1,.099,.034,top);
- band(.45,.088,.087,.042,pants);band(.692,.043,.045,.089,skin);
+ band(.45,.088,.087,.042,pants);band(.692,.043,.045,.089,skin,.72,1);
  oval(0,.662,-.039,.111,.048,.074,top);
- oval(0,.821,0,.117,.141,.111,skin);
- oval(0,.781,.019,.106,.099,.099,skin);
+ oval(0,.821,0,.117,.141,.111,skin,0,1);
+ oval(0,.781,.019,.106,.099,.099,skin,0,1);
  oval(0,.855,-.021,.132,.134,.125,hair);
  oval(0,.926,.016,.119,.065,.102,hair);
  oval(-.046,.906,.084,.085,.033,.039,hair,.36);
  oval(.073,.902,.074,.053,.03,.044,hair,-.61);
- oval(0,.782,.116,.012,.013,.012,skin);
+ oval(0,.782,.116,.012,.013,.012,skin,0,1);
  for(let i=-3;i<=3;i++)oval(i*.006,.749+.00056*i*i,.112-.00033*i*i,.004,.003,.003,0x793d39);
  for(let s of [-1,1]){
- oval(s*.11,.796,0,.022,.031,.019,skin);
+ oval(s*.11,.796,0,.022,.031,.019,skin,0,1);
  oval(s*.047,.81,.106,.015,.022,.009,dark);
  oval(s*.044,.818,.114,.0045,.005,.003,white);
  oval(s*.046,.847,.105,.024,.005,.005,hair,-s*.12);
@@ -2498,7 +2499,7 @@ function person(p,parent){
  rod([s*.102,.63,0],[s*.14,.517,.002],.035,top);
  oval(s*.14,.519,0,.035,.038,.036,top);
  rod([s*.14,.515,0],[s*.151,.414,.027],.031,top);
- oval(s*.151,.394,.03,.026,.038,.026,skin);
+ oval(s*.151,.394,.03,.026,.038,.026,skin,0,1);
  rod([s*.027,.668,.058],[s*.019,.59,.086],.0035,white);
  oval(s*.019,.59,.086,.005,.01,.005,white)
  }
