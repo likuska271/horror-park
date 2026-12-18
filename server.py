@@ -3,7 +3,7 @@ from pathlib import Path
 from aiohttp import web
 clients={}
 ids=itertools.count(1)
-caps=dict(ducks=1,fish=1,carousel=8,ferris=32)
+caps=dict(ducks=1,fish=1,carousel=8,ferris=32,fortune=1,hammer=1,train=4)
 toy_names=['Мишка','Зайка','Котёнок','Дракончик']
 async def send(sock,**msg):
     if not sock.closed:
