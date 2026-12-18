@@ -3134,7 +3134,12 @@ function spiderAnim(t){
    let p=spiderState.mode==='fall'?Math.min(1,Math.max(0,(t-spiderState.fallStart-sp.delay)/sp.dur)):1;
    x=sp.ax+(tx-sp.ax)*p;z=sp.az+(tz-sp.az)*p;
    y=(sp.ay-.16*sp.s)+(sp.landY-(sp.ay-.16*sp.s))*p*p;
-   sp.g.rotation.set(pi*p,sp.phase+t*(1-p)*3,.5*sin(t*9+sp.phase)*(1-p));
+   // Без вертушки: курс плавно доводится от потолочного к посадочному
+   // по кратчайшей дуге, тело только переворачивается ногами вниз.
+   let landYaw=Math.atan2(sp.ox,sp.oz),
+       dy=((landYaw-sp.phase+pi)%tau+tau)%tau-pi,
+       ease=p*p*(3-2*p);
+   sp.g.rotation.set(pi*ease,sp.phase+dy*ease,.12*sin(p*pi*2+sp.phase)*(1-p));
    if(p>=1&&!spiderState.screamed){spiderState.screamed=true;scream();rawr();
     shakeUntil=performance.now()+750;tell('🕷️ ОНИ УПАЛИ ПРЯМО НА ТЕБЯ!')}
    if(spiderState.mode==='landed'){
@@ -3142,12 +3147,12 @@ function spiderAnim(t){
     y=sp.landY+(.1-sp.landY)*crawl;
     x=tx+sp.ox*crawl*.8+.025*sin(t*11+sp.phase);
     z=tz+sp.oz*crawl*.8+.025*cos(t*10+sp.phase);
-    sp.g.rotation.set(pi,Math.atan2(sp.ox,sp.oz),.08*sin(t*13+sp.phase))}
+    sp.g.rotation.set(pi,landYaw,.04*sin(t*7+sp.phase))}
    if(spiderState.mode==='return'){
-    let rp=Math.min(1,(t-spiderState.returnStart)/2);
+    let rp=Math.min(1,(t-spiderState.returnStart)/2),re=rp*rp*(3-2*rp);
     x=tx+(sp.ax-tx)*rp;z=tz+(sp.az-tz)*rp;
     y=.1+((sp.ay-.16*sp.s)-.1)*rp+sin(rp*pi)*.25;
-    sp.g.rotation.set(pi*(1-rp),sp.phase,.1*sin(t*8+sp.phase))}}
+    sp.g.rotation.set(pi*(1-re),landYaw-dy*re,.05*sin(t*5+sp.phase)*(1-rp))}}
   sp.g.position.set(x,y,z);
   let len=Math.max(.03,sp.ay-y);
   sp.thread.visible=spiderState.mode!=='landed';
