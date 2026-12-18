@@ -696,7 +696,7 @@ function placeGuest(p){
  if(p.ride==='hammer'){p.x=34.5;p.y=33.48;p.eye=.58}
  if(p.ride==='train'){let q=trainPos(p);p.x=q.x;p.y=q.y;p.eye=q.phase==='nightmare'?.7:.68}
 }
-const TRAIN_BOARDING_SEC=8,TRAIN_APPROACH_SEC=3.2,TRAIN_HORROR_SEC=9.2,TRAIN_RETURN_SEC=3.6;
+const TRAIN_BOARDING_SEC=4,TRAIN_APPROACH_SEC=3.2,TRAIN_HORROR_SEC=9.2,TRAIN_RETURN_SEC=3.6;
 const TRAIN_DUR=TRAIN_BOARDING_SEC+TRAIN_APPROACH_SEC+TRAIN_HORROR_SEC+TRAIN_RETURN_SEC;
 function trainPos(r){let el=r.since?Math.max(0,netTime()-r.since):(r.t||0);
  let th=Math.PI,phase='boarding',countdown=0,realmU=0;
