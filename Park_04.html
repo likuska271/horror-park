@@ -3308,7 +3308,9 @@ startBtn.addEventListener('click',()=>{
 },{once:true})
 
 reflectionSelf.label.visible=false;reflectionSelf.o.visible=false;
-const mirrors=[[24.5,23.955],[18.5,23.955]].map(([x,z])=>{
+// четыре зеркала дома страха: у входа, два в середине и глубоко у выхода;
+// все на северных гранях стен, отражение и монстр за спиной работают в каждом
+const mirrors=[[24.5,23.955],[18.5,23.955],[20.5,19.955],[22.5,25.955]].map(([x,z])=>{
  const target=new T.WebGLRenderTarget(192,320);
  const mirror=new T.Mesh(new T.PlaneGeometry(.76,1.31),new T.MeshBasicMaterial({map:target.texture,side:T.DoubleSide,color:0xbadadf}));
  mirror.position.set(x,.85,z);scene.add(mirror);
@@ -3325,7 +3327,8 @@ const mirrorHaunt={armed:true,start:0,lastLook:0,cool:0,scared:false};
 function reflect(now){
  let toyNow=bag.length?bag[0]:-1;if(toyNow!==mirrorToy){mirrorToy=toyNow;for(let m of mirrors)m.last=-100}
  if(ride||(!inMaze&&Math.hypot(player.x-24.5,player.y-18)>2.6))return;
- for(let m of mirrors){
+ // ближайшее зеркало обновляется первым, чтобы монстр шёл именно в него
+ for(let m of [...mirrors].sort((a,b)=>Math.hypot(a.x-cam.position.x,a.z-cam.position.z)-Math.hypot(b.x-cam.position.x,b.z-cam.position.z))){
   const {x,z,mirror,target}=m,d=z-cam.position.z,dx=x-cam.position.x,dy=.85-cam.position.y;
   if(d<.09||d>6.85||Math.abs(dx)>1.42||dx*dir.value.x+d*dir.value.z<-.16||now-m.last<(quality===1?116:65))continue;
   m.last=now;
