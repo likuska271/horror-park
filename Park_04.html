@@ -2084,8 +2084,8 @@ for(let [x,z] of [[3,35],[11,35],[19,35],[27,35],[35,35],[35,3],[35,19],[35,27]]
 rod([x,0,z],[x,3.54,z],.047,black);lamp(x,3.55,z,gold,.12,3);pool(x,z,2,'#ac59378a')}
 for(let i of [3,11,19,27])line(i,35,i+8,35,3.5);
 line(35,3,35,11,3.5);line(35,19,35,27,3.5);line(35,27,35,35,3.5);
-function roof(x,y,z,R,h){
-for(let i=0;i<24;i++){let u=i*pi/12;shape(new T.CylinderGeometry(.05,R,h,3,1,false,u,pi/12),x,y,z,1,1,1,i%2?red:cream);
+function roof(x,y,z,R,h,open=false){
+for(let i=0;i<24;i++){let u=i*pi/12;shape(new T.CylinderGeometry(.05,R,h,3,1,open,u,pi/12),x,y,z,1,1,1,i%2?red:cream);
 for(let j=0;j<2;j++)lamp(x+R*cos(u+j*pi/24),y-h/2-.055,z+R*sin(u+j*pi/24),gold,.047,1)}
 rod([x,y,z],[x,y+h*.5+.52,z],.031,brass);ball(x,y+h*.5+.53,z,.09,.09,.09,gold,1.4)}
 for(let {x,y:z} of decor.filter(o=>o.t==='tent')){for(let k=0;k<24;k++)shape(new T.CylinderGeometry(1,1,1.62,2,1,true,k*pi/12,pi/12),x,.81,z,1,1,1,k%2?0x932838:0xba283b);
@@ -2973,7 +2973,7 @@ for(let k=0;k<24;k++){if(k===11||k===12)continue; // проём входа на 
  shape(new T.CylinderGeometry(SPIDER_TENT.r,SPIDER_TENT.r,2.25,2,1,true,k*pi/12,pi/12),
   0,1.125,0,1,1,1,k%2?0x3a1c5c:0x932838)}
 for(let y of[.09,2.02,2.16])hoop(0,y,0,SPIDER_TENT.r+.01,.022,brass);
-roof(0,3.02,0,2.62,1.75); // высокий купол: основание 2.145, вершина 3.895
+roof(0,3.02,0,2.62,1.75,true); // высокий купол без нижней крышки-диска: основание 2.145, вершина 3.895, пауки на потолке видны изнутри
 rod([0,0,0],[0,3.82,0],.045,0x341e20);
 lamp(0,3.3,0,red,.07,1.7);
 for(let i=0;i<8;i++){let u=i*tau/8;rod([0,3.55,0],[cos(u)*2.05,2.48,sin(u)*2.05],.006,0xd8d2c4)}
