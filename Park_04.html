@@ -371,8 +371,18 @@ function esc(s){return String(s).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','
 const micBtn=document.getElementById('micBtn');
 const voiceStatus=document.getElementById('voiceStatus');
 const voiceList=document.getElementById('voiceList');
-const VOICE_FULL_DISTANCE=2.2; // ближе — полная громкость
-const VOICE_MAX_DISTANCE=9;    // дальше — gain 0, совсем не слышно
+const VOICE_FULL_DISTANCE=3;   // ближе — полная громкость
+const VOICE_MAX_DISTANCE=14;   // дальше — совсем не слышно (парк ~30 клеток)
+// STUN хватает не всегда: за строгим NAT прямое соединение не строится,
+// микрофон светится, а звука нет ни в одну сторону. Поэтому добавлен
+// бесплатный публичный TURN Open Relay (ретранслятор на этот случай).
+const ICE_SERVERS=[
+  {urls:'stun:stun.l.google.com:19302'},
+  {urls:'stun:stun1.l.google.com:19302'},
+  {urls:'stun:stun.cloudflare.com:3478'},
+  {urls:['turn:openrelay.metered.ca:80','turn:openrelay.metered.ca:443',
+         'turns:openrelay.metered.ca:443?transport=tcp'],
+   username:'openrelayproject',credential:'openrelayproject'}];
 const voicePeers=new Map();
 let micStream=null,micEnabled=false,micStarting=false;
 let localSpeaking=false,localSpeakingUntil=0;
@@ -387,60 +397,81 @@ function sendVoiceState(){
 }
 function voiceGainFor(id){
   const p=others.get(id);if(!p)return 0;
-  const dist=Math.hypot(p.x-player.x,p.y-player.y,((p.eye||.5)-player.eye)*.7);
+  const dist=Math.hypot((p.rx??p.x)-player.x,(p.ry??p.y)-player.y,
+    (((p.re??p.eye)||.5)-player.eye)*.35);
   if(dist<=VOICE_FULL_DISTANCE)return 1;
   if(dist>=VOICE_MAX_DISTANCE)return 0;
   const t=(dist-VOICE_FULL_DISTANCE)/(VOICE_MAX_DISTANCE-VOICE_FULL_DISTANCE);
   return Math.pow(.5+.5*Math.cos(Math.PI*t),1.35); // плавное затухание до нуля
 }
+function voiceDistance(id){
+  const p=others.get(id);if(!p)return Infinity;
+  return Math.hypot((p.rx??p.x)-player.x,(p.ry??p.y)-player.y,
+    (((p.re??p.eye)||.5)-player.eye)*.35);
+}
 function ensureVoicePeer(id){
   id=Number(id);
   if(!myId||!id||id===myId||voicePeers.has(id))return voicePeers.get(id);
   if(!window.RTCPeerConnection){voiceStatus.textContent='Этот браузер не умеет голосовой чат';return null;}
-  const pc=new RTCPeerConnection({iceServers:[{urls:'stun:stun.l.google.com:19302'}]});
-  const peer={id,pc,polite:myId>id,makingOffer:false,ignoreOffer:false,pendingIce:[],
-    sender:null,transceiver:null,remoteStream:null,source:null,gain:null,analyser:null,
-    audioEl:null,speaking:false,speakingUntil:0,state:'new',closed:false};
+  const pc=new RTCPeerConnection({iceServers:ICE_SERVERS,iceCandidatePoolSize:4});
+  // Один инициатор на пару (меньший id): раньше offer слали оба, оба были
+  // recvonly, а при включении микрофона направление менялось с повторной
+  // перегово́ркой — на части браузеров это молча не срабатывало.
+  const peer={id,pc,initiator:myId<id,polite:myId>id,makingOffer:false,ignoreOffer:false,
+    pendingIce:[],sender:null,transceiver:null,remoteStream:null,source:null,analyser:null,
+    audioEl:null,speaking:false,speakingUntil:0,state:'new',closed:false,
+    iceRetries:0,lastPlayTry:0};
   voicePeers.set(id,peer);
-  pc.onicecandidate=e=>sendVoiceSignal('rtc-ice',id,{candidate:e.candidate});
+  pc.onicecandidate=e=>sendVoiceSignal('rtc-ice',id,
+    {candidate:e.candidate?e.candidate.toJSON():null});
   pc.ontrack=e=>attachRemoteVoice(peer,e.streams[0]||new MediaStream([e.track]));
   pc.onnegotiationneeded=async()=>{
-    if(peer.closed)return;
+    // Offer шлёт только инициатор; второй отвечает. Явный createOffer —
+    // неявный setLocalDescription() умеют не все браузеры.
+    if(peer.closed||!peer.initiator||pc.signalingState!=='stable')return;
     try{
       peer.makingOffer=true;
-      await pc.setLocalDescription();
+      const offer=await pc.createOffer();
+      if(pc.signalingState!=='stable')return;
+      await pc.setLocalDescription(offer);
       sendVoiceSignal('rtc-offer',id,{description:pc.localDescription});
     }catch(err){console.warn('voice offer',err);}
     finally{peer.makingOffer=false;}
   };
   pc.onconnectionstatechange=()=>{
     peer.state=pc.connectionState;
-    if(pc.connectionState==='failed'&&!peer.closed){
-      try{pc.restartIce();}catch(err){console.warn('voice restartIce',err);}
+    if(pc.connectionState==='connected')peer.iceRetries=0;
+    if(pc.connectionState==='failed'&&!peer.closed&&peer.initiator&&peer.iceRetries<5){
+      peer.iceRetries++;
+      setTimeout(()=>{if(!peer.closed)try{pc.restartIce();}
+        catch(err){console.warn('voice restartIce',err);}},600*peer.iceRetries);
     }
     updateVoiceUI();
   };
-  const track=micEnabled&&micStream?micStream.getAudioTracks()[0]:null;
-  if(track)peer.sender=pc.addTrack(track,micStream);
-  else{
-    // Слышать друзей можно и со своим выключенным микрофоном.
-    peer.transceiver=pc.addTransceiver('audio',{direction:'recvonly'});
+  if(peer.initiator){
+    // Сразу sendrecv, даже без микрофона: включение микрофона потом —
+    // просто replaceTrack, без повторной переговорки. Слышать друзей
+    // можно и со своим выключенным микрофоном.
+    peer.transceiver=pc.addTransceiver('audio',{direction:'sendrecv'});
     peer.sender=peer.transceiver.sender;
+    const track=micEnabled&&micStream?micStream.getAudioTracks()[0]:null;
+    if(track)peer.sender.replaceTrack(track).catch(()=>{});
   }
   updateVoiceUI();
   return peer;
 }
 async function attachLocalTrack(peer){
+  if(peer.closed)return;
   const track=micEnabled&&micStream?micStream.getAudioTracks()[0]:null;
-  if(!track||peer.closed)return;
-  const transceiver=peer.pc.getTransceivers().find(t=>
+  let transceiver=peer.pc.getTransceivers().find(t=>
     t.receiver&&t.receiver.track&&t.receiver.track.kind==='audio')||peer.transceiver;
-  if(transceiver){
-    peer.transceiver=transceiver;peer.sender=transceiver.sender;
-    if(transceiver.direction==='recvonly'||transceiver.direction==='inactive')
-      transceiver.direction='sendrecv';
-    if(peer.sender.track!==track)await peer.sender.replaceTrack(track);
-  }else peer.sender=peer.pc.addTrack(track,micStream);
+  if(!transceiver){
+    if(!peer.initiator)return; // ждём offer инициатора, трек встанет в ответе
+    transceiver=peer.pc.addTransceiver('audio',{direction:'sendrecv'});
+  }
+  peer.transceiver=transceiver;peer.sender=transceiver.sender;
+  if(transceiver.direction!=='sendrecv')transceiver.direction='sendrecv';
+  if(track&&peer.sender.track!==track)await peer.sender.replaceTrack(track);
 }
 async function flushVoiceIce(peer){
   while(peer.pendingIce.length){
@@ -460,12 +491,14 @@ async function handleVoiceSignal(m){
       const collision=peer.makingOffer||pc.signalingState!=='stable';
       peer.ignoreOffer=!peer.polite&&collision;
       if(peer.ignoreOffer)return;
-      if(collision&&pc.signalingState!=='stable')
-        await pc.setLocalDescription({type:'rollback'});
+      if(collision&&pc.signalingState!=='stable'){
+        try{await pc.setLocalDescription({type:'rollback'});}catch(e){}
+      }
       await pc.setRemoteDescription(m.description);
       await flushVoiceIce(peer);
-      await attachLocalTrack(peer);
-      await pc.setLocalDescription();
+      await attachLocalTrack(peer); // sendrecv и свой трек — до ответа
+      const answer=await pc.createAnswer();
+      await pc.setLocalDescription(answer);
       sendVoiceSignal('rtc-answer',id,{description:pc.localDescription});
     }else if(m.type==='rtc-answer'){
       if(pc.signalingState==='have-local-offer'){
@@ -484,23 +517,19 @@ function attachRemoteVoice(peer,stream){
   if(peer.closed||!stream||peer.remoteStream===stream)return;
   initAudio();if(AC&&AC.state==='suspended')AC.resume().catch(()=>{});
   if(peer.source){try{peer.source.disconnect();}catch(e){}}
-  if(!peer.gain){
-    peer.gain=AC.createGain();
-    peer.analyser=AC.createAnalyser();peer.analyser.fftSize=512;
-    peer.gain.connect(peer.analyser);peer.analyser.connect(AC.destination);
-  }
+  if(!peer.analyser){peer.analyser=AC.createAnalyser();peer.analyser.fftSize=512;}
   peer.remoteStream=stream;
-  peer.source=AC.createMediaStreamSource(stream);
-  peer.source.connect(peer.gain);
-  peer.gain.gain.value=voiceGainFor(peer.id);
-  // Тихий <audio> рядом нужен некоторым браузерам, чтобы WebRTC-поток
-  // стабильно шёл в WebAudio; звук при этом идёт только через gain выше.
+  // Анализатор — только индикатор «говорит». Сам звук играет <audio>:
+  // удалённый WebRTC-поток через WebAudio часть браузеров отдаёт тишиной.
+  try{peer.source=AC.createMediaStreamSource(stream);peer.source.connect(peer.analyser);}
+  catch(e){peer.source=null;}
   if(!peer.audioEl){
     peer.audioEl=document.createElement('audio');
-    peer.audioEl.muted=true;peer.audioEl.autoplay=true;peer.audioEl.playsInline=true;
+    peer.audioEl.autoplay=true;peer.audioEl.playsInline=true;
     peer.audioEl.style.display='none';document.body.appendChild(peer.audioEl);
   }
   peer.audioEl.srcObject=stream;
+  peer.audioEl.volume=voiceGainFor(peer.id);
   peer.audioEl.play().catch(()=>{});
   updateVoiceUI();
 }
@@ -510,7 +539,7 @@ function closeVoicePeer(id){
   peer.pc.onicecandidate=null;peer.pc.ontrack=null;
   peer.pc.onnegotiationneeded=null;peer.pc.onconnectionstatechange=null;
   try{peer.pc.close();}catch(e){}
-  [peer.source,peer.gain,peer.analyser].forEach(node=>{
+  [peer.source,peer.analyser].forEach(node=>{
     if(node)try{node.disconnect();}catch(e){}
   });
   if(peer.audioEl){peer.audioEl.srcObject=null;peer.audioEl.remove();}
@@ -528,16 +557,30 @@ function updateVoiceUI(){
   [...others.values()].sort((a,b)=>String(a.name).localeCompare(String(b.name),'ru'))
     .forEach(p=>{const peer=voicePeers.get(p.id);
       rows.push({name:p.name,voice:!!p.voice,speaking:!!(peer&&peer.speaking)});});
-  const signature=JSON.stringify([micEnabled,micStarting,localSpeaking,rows]);
+  const peerInfo=[...voicePeers.values()].map(peer=>
+    [peer.id,peer.state,Math.round(voiceDistance(peer.id))]);
+  const signature=JSON.stringify([micEnabled,micStarting,localSpeaking,rows,peerInfo]);
   if(signature===lastVoiceUiSignature)return;
   lastVoiceUiSignature=signature;
   micBtn.textContent=micStarting?'🎙️ Включаю…':micEnabled?'🎙️ Мик: вкл':'🎙️ Мик: выкл';
   micBtn.classList.toggle('on',micEnabled);
   micBtn.classList.toggle('speaking',localSpeaking);
   micBtn.setAttribute('aria-pressed',String(micEnabled));
-  voiceStatus.textContent=micStarting?'Запрашиваю разрешение на микрофон…'
-    :micEnabled?'Мик включён · близко громко, далеко не слышно'
-    :'Мик выключен · друзей рядом всё равно слышно';
+  if(micStarting)voiceStatus.textContent='Запрашиваю разрешение на микрофон…';
+  else if(!others.size)voiceStatus.textContent=micEnabled
+    ?'Мик включён · пока ты один в парке':'Мик выключен';
+  else{
+    const peers=[...voicePeers.values()];
+    const connected=peers.some(peer=>peer.state==='connected');
+    const nearest=Math.min(...[...others.keys()].map(voiceDistance));
+    const head=micEnabled?'Мик включён':'Мик выключен';
+    voiceStatus.textContent=head+(connected
+      ?(nearest<=VOICE_MAX_DISTANCE?' · друг рядом, вас слышно'
+        :' · друг далеко, подойди ближе — будет слышно')
+      :peers.some(peer=>peer.state==='failed'||peer.state==='disconnected')
+        ?' · соединение с другом не строится, пробую ещё…'
+        :' · соединяюсь с другом…');
+  }
   voiceList.textContent='';
   rows.forEach(row=>{
     const div=document.createElement('div');
@@ -576,7 +619,12 @@ micBtn.onclick=async()=>{
     localVoiceAnalyser=AC.createAnalyser();localVoiceAnalyser.fftSize=512;
     localVoiceSource.connect(localVoiceAnalyser); // только индикатор, без эха в динамики
     others.forEach((p,id)=>ensureVoicePeer(id));
-    for(const peer of voicePeers.values())await attachLocalTrack(peer);
+    for(const peer of voicePeers.values()){
+      await attachLocalTrack(peer);
+      if(peer.audioEl&&peer.audioEl.paused)peer.audioEl.play().catch(()=>{});
+      if(peer.initiator&&(peer.state==='failed'||peer.state==='disconnected'))
+        try{peer.pc.restartIce();}catch(e){}
+    }
     sendVoiceState();
     log('🎙️ Микрофон включён. Подойди к другу — будет слышно.',1);
   }catch(err){
@@ -593,9 +641,12 @@ setInterval(()=>{
   if(micEnabled&&analyserLevel(localVoiceAnalyser)>.025)localSpeakingUntil=now+300;
   localSpeaking=micEnabled&&now<localSpeakingUntil;
   voicePeers.forEach(peer=>{
-    if(peer.gain&&AC){
-      // Плавно, без щелчков: позиции друзей приходят 10 раз в секунду.
-      peer.gain.gain.setTargetAtTime(voiceGainFor(peer.id),AC.currentTime,.07);
+    if(peer.audioEl){
+      const g=voiceGainFor(peer.id);
+      peer.audioEl.volume=g;
+      if(g>0&&peer.audioEl.paused&&now-peer.lastPlayTry>1500){
+        peer.lastPlayTry=now;peer.audioEl.play().catch(()=>{});
+      }
     }
     if(analyserLevel(peer.analyser)>.028)peer.speakingUntil=now+300;
     peer.speaking=now<peer.speakingUntil;
@@ -671,7 +722,7 @@ function connect(){
       others.delete(m.id);walkStates.delete(m.id);guestSnaps.delete(m.id);closeVoicePeer(m.id);updateVoiceUI();}
     else if(m.type==='pos'){const p=others.get(m.id);if(p){p.x=m.x;p.y=m.y;p.angle=m.angle;p.eye=m.eye;p.ride=m.ride;p.toy=m.toy;guestSnap(p);}}
     else if(m.type==='rename'){const p=others.get(m.id);if(p){p.name=m.name;p.look=m.look;}updateVoiceUI();}
-    else if(m.type==='voice-state'){const p=others.get(m.id);if(p)p.voice=!!m.enabled;updateVoiceUI();}
+    else if(m.type==='voice-state'){const p=others.get(m.id);if(p){p.voice=!!m.enabled;ensureVoicePeer(m.id);}updateVoiceUI();}
     else if(m.type==='rtc-offer'||m.type==='rtc-answer'||m.type==='rtc-ice')handleVoiceSignal(m);
     else if(m.type==='gift'||m.type==='gift-sent'||m.type==='gift-failed')handleGift(m);
     else if(m.type==='chat')log('<b>'+esc(m.name)+':</b> '+esc(m.text));

@@ -17,10 +17,10 @@ async def home(req):
         return web.FileResponse(Path(__file__).with_name('Park_04.html'))
     if req.headers.get('Origin','').split('://')[-1]!=req.host:
         raise web.HTTPForbidden()
-    ws=web.WebSocketResponse(heartbeat=20,max_msg_size=32768)
+    ws=web.WebSocketResponse(heartbeat=20,max_msg_size=65536)
     await ws.prepare(req)
     uid=next(ids)
-    p=dict(id=uid,name='Гость',x=15,y=15,angle=0,eye=.5,ride=None,seat=None,since=0,color=['#ea5473','#38afbb','#745ce2','#cc8934'][uid%4])
+    p=dict(id=uid,name='Гость',x=15,y=15,angle=0,eye=.5,ride=None,seat=None,since=0,voice=False,color=['#ea5473','#38afbb','#745ce2','#cc8934'][uid%4])
     clients[uid]=ws,p
     try:
         await send(ws,type='welcome',id=uid,players=[q for _,q in clients.values()],park=4,clock=time.time())
@@ -63,7 +63,7 @@ async def home(req):
                 await broadcast(ws,type=k,id=uid,enabled=p['voice'])
             elif k in ('rtc-offer','rtc-answer','rtc-ice'):
                 to=m.get('to')
-                if type(to)==int and to in clients:
+                if type(to)==int and to!=uid and to in clients:
                     m['from']=uid
                     await send(clients[to][0],**m)
             elif k=='gift':
