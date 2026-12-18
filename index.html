@@ -96,6 +96,17 @@ body.fishing #game{cursor:crosshair}
  #chat input{font-size:16px;padding:10px}
  #toasts{bottom:calc(222px + env(safe-area-inset-bottom))}
 }
+#start{padding:4vw 6vw;flex-direction:row;align-items:center;justify-content:space-between;overflow:auto;touch-action:pan-y}
+#custom{background:linear-gradient(125deg,#181929ed,#080e1cf5);border:1px solid #ffc98860;border-radius:20px;padding:24px;box-shadow:0 12px 60px #0007}
+#custom article{display:flex;align-items:center;gap:14px;margin-top:12px}
+#portrait{width:181px;cursor:grab;touch-action:none;background:radial-gradient(ellipse 42% 5% at 50% 94%,#f2b56c47,transparent),radial-gradient(ellipse,#48759a57,transparent 71%)}
+#dressing{font:600 13px system-ui;color:#ffedce;width:186px}
+#dressing>div{margin:10px 0}
+#dressing button{font:20px/22px system-ui;background:#ffffff16;border:none;cursor:pointer;width:22px;height:22px;border-radius:50%;margin:6px 8px 0 0;color:#ffda8f;vertical-align:middle}
+#dressing b{display:inline-block;width:118px;text-align:center;vertical-align:middle}
+#dressing button[aria-pressed=true]{outline:2px solid #ffe4a8;outline-offset:2px}
+@media(max-width:980px){#start{padding:3vw}#portrait{width:130px}#custom{padding:14px}}
+@media(max-width:805px),(max-height:460px){#start{flex-direction:column;justify-content:flex-start;gap:14px;padding:20px 4px}#start p,#start aside{display:none}#start h1{font-size:37px;margin:12px 0}#start h1 br{display:none}#start h1 span{margin-left:9px}#portrait{width:min(33vw,140px)}#custom article{gap:4px}#custom{padding:10px}#start .bigbtn{margin-bottom:0}#start section{flex-shrink:0}#dressing>div{margin:6px 0}}
 </style></head><body class="intro"><canvas id="world"></canvas><div id="shade"></div><button id="mode">Авто</button>
 <canvas tabindex="-1" id="game" width="960" height="540"></canvas>
 <div id="hud" class="panel">🎡 <b>Парк-страшилка</b><br>WASD — ходить · мышь — обзор · клик или зажми и веди<br>E — аттракцион · F — фонарик · Enter — чат · 🎙️ — голос рядом<br><span id="online">подключение…</span></div>
@@ -108,11 +119,12 @@ body.fishing #game{cursor:crosshair}
 <div id="toasts" aria-live="polite"></div><div id="stride"><button id="runBtn" type="button">Бег</button><button id="lowBtn" type="button">Присесть</button><button id="upBtn" type="button">Прыжок</button></div><div id="joy"><div id="joyKnob"></div></div><button id="actBtn" type="button" aria-label="Сесть на аттракцион">E<small>сесть</small></button>
 <canvas id="bear" width="440" height="380" style="width:220px;height:190px"></canvas><div id="flash"></div>
 <button id="rideExit">Сойти ✕ (Esc)</button><div id="rideHud" class="panel"></div>
-<div id="start"><small>✦ &nbsp; НОЧНОЙ СЕАНС &nbsp; ✦</small><h1>ПАРК<br><span>СТРАХА</span></h1>
+<div id="start"><section><small>✦ &nbsp; НОЧНОЙ СЕАНС &nbsp; ✦</small><h1>ПАРК<br><span>СТРАХА</span></h1>
 <p>Пять аттракционов. Вход свободный.<br>Если услышишь шаги — остановись.</p>
 <input id="nameInput" placeholder="Твоё имя" maxlength="20" autocomplete="off">
 <button class="bigbtn" id="startBtn">Войти в парк <span>⟶</span></button>
-<aside>WASD · E — играть · F — фонарь<br>Shift — бег · Ctrl — присесть · Пробел — прыжок</aside></div>
+<aside>WASD · E — играть · F — фонарь<br>Shift — бег · Ctrl — присесть · Пробел — прыжок</aside></section>
+<section id="custom"><small>✦ &nbsp; ТВОЙ ПЕРСОНАЖ</small><article><canvas id="portrait" title="Потяни, чтобы повернуть"></canvas><div id="dressing"></div></article></section></div>
 <div id="prizes" hidden></div><button id="gift" hidden>Подарить · G</button><div id="notice"></div>
 <script>/*The MIT License
 
@@ -582,7 +594,7 @@ function connect(){
   if(location.protocol==='file:'){document.getElementById('online').textContent='Локальная игра';return}
   const proto=location.protocol==='https:'?'wss://':'ws://';
   ws=new WebSocket(proto+location.host);
-  ws.onopen=()=>{ws.send(JSON.stringify({type:'name',name:player.name}));
+  ws.onopen=()=>{ws.send(JSON.stringify({type:'name',name:player.name,look:player.look}));
     document.getElementById('online').textContent='🟢 ты в парке';};
   ws.onclose=()=>{if(mp&&ride)exitRide();mp=false;waiting=null;others.clear();document.getElementById('online').textContent='🔴 связь потеряна, переподключение…';
     closeAllVoicePeers();setTimeout(connect,2500);};
@@ -607,7 +619,7 @@ function connect(){
     else if(m.type==='leave'){const p=others.get(m.id);if(p)log('👋 '+esc(p.name)+' ушёл',1);
       others.delete(m.id);walkStates.delete(m.id);closeVoicePeer(m.id);updateVoiceUI();}
     else if(m.type==='pos'){const p=others.get(m.id);if(p){p.x=m.x;p.y=m.y;p.angle=m.angle;p.eye=m.eye;p.ride=m.ride;p.toy=m.toy;}}
-    else if(m.type==='rename'){const p=others.get(m.id);if(p)p.name=m.name;updateVoiceUI();}
+    else if(m.type==='rename'){const p=others.get(m.id);if(p){p.name=m.name;p.look=m.look;}updateVoiceUI();}
     else if(m.type==='voice-state'){const p=others.get(m.id);if(p)p.voice=!!m.enabled;updateVoiceUI();}
     else if(m.type==='rtc-offer'||m.type==='rtc-answer'||m.type==='rtc-ice')handleVoiceSignal(m);
     else if(m.type==='gift'||m.type==='gift-sent'||m.type==='gift-failed')handleGift(m);
@@ -2240,15 +2252,94 @@ if(id===2){rod([.05,-.14,-.05],[.13,-.10,-.09],.016,fur);rod([.13,-.10,-.09],[.1
 if(id===3){rod([0,-.15,-.05],[.09,-.185,-.11],.020,fur);cn(.115,-.185,-.12,.028,.060,.014,0xffcb71,-1.25)} // хвост дракончика со стрелкой
 finish(all.pop());return g}
 const people=new Map();
+const looks=[[0,1,2,3,4],[0xffd5b1,0xd99065,0x985e45,0x63372a],[0x2d1f25,0x884327,0xffcb74,0xad2442,0xb998ec,0xf6f2e5],[0xb62b3e,0x467cbe,0x237974,0xf19631,0xc0a1dd,0x272433],[0x282639,0x416084,0x83775c,0x4c3730,0x87314b,0xe9ddd1],[0xefdfca,0x292431,0xb72d3e,0x438075,0xe49336,0x678fd3]];
+function suited(a){return looks.map((row,i)=>Number.isInteger(a?.[i])&&row[a[i]]!==undefined?a[i]:[2,0,1,0,0,0][i])}
+try{player.look=suited(JSON.parse(localStorage.parkStyle))}catch{player.look=suited()}
+const outfitMat=shader(`attribute vec3 tint; varying vec3 c;void main(){vec3 n=normalize(normalMatrix*normal);c=tint*(.61+.45*max(0.,dot(n,normalize(vec3(-.5,.85,.55)))))+vec3(.11,.18,.24)*pow(1.-abs(n.z),3.);gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.);}`,`varying vec3 c;void main(){gl_FragColor=vec4(c,1.);}`);
+function person(p,parent){
+ let [style,skin,hair,top,pants,shoes]=suited(p.look).map((n,i)=>looks[i][n]);
+ const o=group(0,0,0,parent),legs=[],dark=0x211c28,white=0xffefda;
+ function end(){let b=all.pop();finish(b);b.g.children.at(-1).material=outfitMat}
+ function oval(x,y,z,w,h,d,c,a=0){shape(sphere,x,y,z,w,h,d,c,0,new T.Quaternion().setFromAxisAngle(new V(0,0,1),a))}
+ function band(y,a,b,h,c,z=.72){shape(new T.CylinderGeometry(a,b,h,16),0,y,0,1,1,z,c)}
+ band(.558,.113,.095,.154,top);band(.652,.086,.113,.036,top);band(.483,.1,.099,.034,top);
+ band(.45,.088,.087,.042,pants);band(.692,.043,.045,.089,skin);
+ oval(0,.662,-.039,.111,.048,.074,top);
+ oval(0,.821,0,.117,.141,.111,skin);
+ oval(0,.781,.019,.106,.099,.099,skin);
+ oval(0,.855,-.021,.132,.134,.125,hair);
+ oval(0,.926,.016,.119,.065,.102,hair);
+ oval(-.046,.906,.084,.085,.033,.039,hair,.36);
+ oval(.073,.902,.074,.053,.03,.044,hair,-.61);
+ oval(0,.782,.116,.012,.013,.012,skin);
+ for(let i=-3;i<=3;i++)oval(i*.006,.749+.00056*i*i,.112-.00033*i*i,.004,.003,.003,0x793d39);
+ for(let s of [-1,1]){
+ oval(s*.11,.796,0,.022,.031,.019,skin);
+ oval(s*.047,.81,.106,.015,.022,.009,dark);
+ oval(s*.044,.818,.114,.0045,.005,.003,white);
+ oval(s*.046,.847,.105,.024,.005,.005,hair,-s*.12);
+ oval(s*.109,.861,.043,.017,.053,.025,hair,.18*s);
+ if(style===1||style===4)oval(s*.109,.802,-.001,.036,style===1?.104:.161,.089,hair,.08*s);
+ if(style===3)oval(s*.096,.965,-.04,.061,.061,.067,hair);
+ oval(s*.102,.625,0,.04,.046,.048,top);
+ rod([s*.102,.63,0],[s*.14,.517,.002],.035,top);
+ oval(s*.14,.519,0,.035,.038,.036,top);
+ rod([s*.14,.515,0],[s*.151,.414,.027],.031,top);
+ oval(s*.151,.394,.03,.026,.038,.026,skin);
+ rod([s*.027,.668,.058],[s*.019,.59,.086],.0035,white);
+ oval(s*.019,.59,.086,.005,.01,.005,white)
+ }
+ if(style===2){oval(0,.956,-.1,.059,.044,.054,top);oval(.015,.84,-.169,.062,.141,.07,hair,.23);oval(.051,.71,-.182,.045,.091,.044,hair,.3)}
+ if(style===4||style===1)oval(0,.796,-.076,.13,style===4?.191:.108,.082,hair);
+ if(!style)for(let i=-3;i<=3;i++)oval(i*.024,.956,.034,.033,.061,.046,hair,-.52);
+ end();
+ for(let s of [-1,1]){
+ let leg=group(.048*s,.446,0,o);legs.push(leg);
+ band(-.102,.045,.038,.206,pants,1.12);oval(0,-.205,0,.038,.04,.041,pants);
+ band(-.294,.037,.031,.182,pants,1.1);band(-.377,.034,.034,.033,shoes,1.1);
+ oval(0,-.402,.017,.041,.039,.068,shoes);
+ oval(0,-.425,.017,.042,.017,.071,white);
+ for(let j=0;j<2;j++)box(0,-.374-j*.009,.046+j*.011,.044,.006,.007,white);
+ end()
+ }
+ o.userData.legs=legs;return o
+}
+function disposePerson(o){o.traverse(m=>{if(m.isMesh)m.geometry.dispose()});o.removeFromParent()}
 function avatar(p){
-let o=group(),c=/^#[0-9a-f]{6}$/i.test(p.color)?parseInt(p.color.slice(1),16):red;
-ball(0,.49,0,.198,.257,.142,c);ball(0,.79,0,.197,.196,.185,c);ball(0,.78,.08,.157,.148,.123,black);
-for(let s of [-1,1]){ball(s*.059,.79,.193,.018,.034,.013,cream,1.6);rod([s*.154,.59,0],[s*.23,.32,0],.057,c)}
-finish(all.pop());
-let legs=[-1,1].map(s=>{let g=group(s*.08,.32,0,o);
- rod([0,0,0],[s*.01,-.27,0],.067,black);ball(s*.01,-.285,.035,.058,.034,.095,black);
- finish(all.pop());return g});let toyMeshes=[0,1,2,3].map(id=>toy3D(id,o));let tag=document.createElement('canvas');tag.width=384;tag.height=64;let map=new T.CanvasTexture(tag);let label=new T.Sprite(new T.SpriteMaterial({map}));label.position.y=1.16;label.scale.set(1.45,.24,1);o.add(label);return {o,label,tag,map,toyMeshes,legs}}
-const reflectionCam=new T.PerspectiveCamera(), reflectionSelf=avatar(player);
+ let o=person(p,scene);
+ let toyMeshes=[0,1,2,3].map(id=>toy3D(id,o));let tag=document.createElement('canvas');tag.width=384;tag.height=64;let map=new T.CanvasTexture(tag);let label=new T.Sprite(new T.SpriteMaterial({map}));label.position.y=1.16;label.scale.set(1.45,.24,1);o.add(label);return {o,label,tag,map,toyMeshes,legs:o.userData.legs}}
+const reflectionCam=new T.PerspectiveCamera();let reflectionSelf=avatar(player);
+const dressing=document.getElementById('dressing'),pic=document.getElementById('portrait'),ps=new T.Scene(),pc=new T.OrthographicCamera(-.316,.316,1.09,-.06,.1,10);
+pc.position.z=3;
+let pv=new T.WebGLRenderer({canvas:pic,antialias:true,alpha:true}),model,yaw=.23;
+pv.setSize(360,656,false);
+function paint(){model.rotation.y=yaw;pv.render(ps,pc)}
+function refresh(){
+ if(model)disposePerson(model);model=person(player,ps);paint();
+ try{localStorage.parkStyle=JSON.stringify(player.look)}catch{}
+}
+let drag=null;
+pic.onpointerdown=e=>{pic.setPointerCapture(e.pointerId);drag=e.clientX};
+pic.onpointermove=e=>{if(drag!==null){yaw+=(e.clientX-drag)*.023;drag=e.clientX;paint()}};
+pic.onlostpointercapture=()=>drag=null;
+const styles=['Короткая','Каре','Хвост','Два пучка','Длинная'];
+function updateChoices(){
+ dressing.innerHTML='';
+ looks.forEach((row,i)=>{
+ const line=document.createElement('div');dressing.append(line);
+ line.innerHTML='<div>'+['Причёска','Кожа','Волосы','Худи','Брюки','Кеды'][i]+'</div>';
+ function option(n,label,tip){let b=document.createElement('button');b.textContent=label;b.title=tip;b.setAttribute('aria-label',tip);line.append(b);
+ b.onclick=()=>{player.look[i]=(n+row.length)%row.length;refresh();updateChoices()};return b}
+ if(i===0){option(player.look[0]-1,'‹','Назад');line.insertAdjacentHTML('beforeend','<b>'+styles[player.look[0]]+'</b>');option(player.look[0]+1,'›','Вперёд')}
+ else row.forEach((v,n)=>{let b=option(n,'',line.firstChild.textContent+' '+(n+1));b.style.background='#'+v.toString(16).padStart(6,'0');b.setAttribute('aria-pressed',n===player.look[i])})
+ })
+}
+updateChoices();refresh();
+startBtn.addEventListener('click',()=>{
+ disposePerson(model);pv.dispose();pv.forceContextLoss();pv=null;
+ let old=reflectionSelf.o;reflectionSelf=avatar(player);reflectionSelf.label.visible=reflectionSelf.o.visible=false;disposePerson(old)
+},{once:true})
+
 reflectionSelf.label.visible=false;reflectionSelf.o.visible=false;
 const mirrors=[[24.5,23.955],[18.5,23.955]].map(([x,z])=>{
  const target=new T.WebGLRenderTarget(192,320);
@@ -2297,12 +2388,12 @@ let t=clock.value=now*.001;torch.value=started&&flashlight?1:0;
 let wheelRide=ride?.id==='ferris',horseRide=ride?.id==='carousel',shooting=ride?.id==='ducks';
 let wr=syncRide('ferris');wheel.rotation.z=wr?track(wr,false).angle-Math.floor(wr.seat/2)*pi/8:wheelRide?ride.theta:t*.086;pods.forEach(o=>o.rotation.z=-wheel.rotation.z);
 ducks.forEach((o,i)=>{let d=shooting?ride.ducks[i]:null;o.visible=!d||d.alive;o.position.set(d?d.x:5.5+(i<3?-.79:.79)+.54*sin(t*.71+i*4),.724+i%3*.3,24.15);o.scale.x=d&&d.v<0?-1:1});
-for(let [id,p] of others){placeGuest(p);let v=people.get(id);if(!v){v=avatar(p);people.set(id,v)}
+for(let [id,p] of others){placeGuest(p);let v=people.get(id);let key=JSON.stringify(p.look);if(v&&v.key!==key){disposePerson(v.o);v.label.material.dispose();v.map.dispose();v=null}if(!v){v=avatar(p);v.key=key;people.set(id,v)}
 v.o.visible=Math.hypot(p.x-player.x,p.y-player.y,(p.eye||.5)-player.eye)>.41;let seated=p.ride==='ferris'||p.ride==='carousel';v.o.position.set(p.x,seated?p.eye-.26:Math.max(0,(p.eye||.5)-.5),p.y);v.o.scale.setScalar(seated?.72:1);if(!seated)v.o.scale.y=Math.min(1,.4+1.2*(p.eye||.5));v.o.rotation.y=pi/2-(p.angle||0);
 let walk=updateWalk(id,p.x,p.y,now,seated),step=Math.sin(walk.phase)*walk.swing;
 v.legs[0].rotation.x=step*.62;v.legs[1].rotation.x=-step*.62;
 if(!seated)v.o.position.y+=Math.abs(Math.cos(walk.phase))*.022*walk.swing;v.toyMeshes.forEach((q,i)=>q.visible=p.toy===i);let name=(voicePeers.get(id)?.speaking?'● ':'')+p.name;if(name!==v.name){v.name=name;let c=v.tag.getContext('2d');c.clearRect(0,0,384,64);c.fillStyle='#061320bb';c.fillRect(0,0,384,64);c.fillStyle='#fff4c9';c.font='bold 36px sans-serif';c.textAlign='center';c.fillText(name,192,46,367);v.map.needsUpdate=true}}
-for(let [id,v] of people)if(!others.has(id)){scene.remove(v.o);v.o.children[0].geometry.dispose();v.label.material.dispose();v.map.dispose();people.delete(id)}
+for(let [id,v] of people)if(!others.has(id)){disposePerson(v.o);v.label.material.dispose();v.map.dispose();people.delete(id)}
 cam.rotation.order='YXZ';
 if(started){cam.position.set(player.x,player.eye+.34,player.y);cam.rotation.set(player.pitch,-player.a-pi/2,0,'YXZ')}
 else{cam.position.set(7.5+.18*sin(t*.25),1.02,16.7);cam.rotation.set(.21,cam.aspect<.87?.18:.52,0,'YXZ')}

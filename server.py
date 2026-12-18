@@ -34,7 +34,9 @@ async def home(req):
             if k=='clock': await send(ws,type=k,clock=time.time(),echo=m.get('echo'))
             elif k=='name':
                 p['name']=str(m.get('name',''))[:20] or 'Гость'
-                await broadcast(ws,type='rename',id=uid,name=p['name'])
+                look=m.get('look')
+                if isinstance(look,list) and len(look)==6 and all(type(n)==int and 0<=n<6 for n in look):p['look']=look
+                await broadcast(ws,type='rename',id=uid,name=p['name'],look=p.get('look'))
             elif k=='pos':
                 for key in ('x','y','eye','angle'):
                     v=m.get(key)
