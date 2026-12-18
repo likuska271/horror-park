@@ -571,8 +571,15 @@ function syncRide(id){
 function track(r,horse){
  let t=Math.max(0,netTime()-r.since),seat=r.seat||0;
  if(horse){
-  let a=Math.min(t,1.30/.055);
-  return {angle:Math.PI/2+.35*a+.0275*a*a+(t-a)*1.65+seat*Math.PI/4,bob:.083*Math.sin(netTime()*3.1+seat*Math.PI*.75),speed:.35+.055*a}
+  // До озлобления (скорость .95) разгон плавный, дальше карусель РЕЗКО
+  // срывается: ускорение .95 вместо .055 и максимум 4.6 рад/с (~44 об/мин,
+  // круг за ~1.4 с) вместо прежних 1.65. Угол — интеграл скорости по фазам,
+  // поэтому у всех игроков лошадки крутятся синхронно и без скачков.
+  const evilT=(.95-.35)/.055,surgeT=(4.6-.95)/.95;
+  const a=Math.min(t,evilT),b=Math.min(Math.max(t-evilT,0),surgeT),c=Math.max(t-evilT-surgeT,0);
+  return {angle:Math.PI/2+.35*a+.0275*a*a+.95*b+.475*b*b+4.6*c+seat*Math.PI/4,
+   bob:.083*Math.sin(netTime()*3.1+seat*Math.PI*.75),
+   speed:t<evilT?.35+.055*t:Math.min(4.6,.95+.95*(t-evilT))}
  }
  let peak=Math.PI/.21;
  return {angle:-Math.PI/2+.21*(t-Math.min(5.5,Math.max(0,t-peak)))+Math.floor(seat/2)*Math.PI/8,elapsed:t-peak,side:seat%2?.212:-.212}
@@ -918,7 +925,10 @@ function drawSprites(now,horizon){
   decor.forEach(d=>list.push({kind:d.t,x:d.x,y:d.y}));
   ATTRACTIONS.forEach(a=>{
     if(ride&&(ride.id==='carousel'||ride.id==='ferris')&&ride.id===a.id)return; // ты НА нём, билборд не нужен
-    list.push({kind:a.id,x:a.x,y:a.y,name:a.name});});
+    const spr={kind:a.id,x:a.x,y:a.y,name:a.name};
+    if(a.id==='carousel'){const hr=syncRide('carousel'),hq=hr&&track(hr,true);
+      if(hq){spr.spin=hq.angle-hr.seat*Math.PI/4;spr.scary=hq.speed>.95}}
+    list.push(spr);});
   others.forEach(p=>{const vp=voicePeers.get(p.id);
     list.push({kind:'player',id:p.id,ride:p.ride,x:p.x,y:p.y,name:p.name,color:p.color,voice:!!p.voice,
       speaking:!!(vp&&vp.speaking),eye:Math.max(0,(p.eye||.5)-.5)});});
@@ -1034,9 +1044,9 @@ function drawSprites(now,horizon){
         ctx.globalAlpha=1;
         ctx.fillStyle='#3a1c5c';ctx.fillRect(-u*.06,-u*.95,u*.12,u*.85);
         ctx.fillStyle='#c77dff';for(let i=0;i<5;i++)ctx.fillRect(-u*.06,-u*.9+i*u*.17,u*.12,Math.max(2,u*.03));
-        for(let i=0;i<5;i++){const a=now*.0016+i*1.256;
+        for(let i=0;i<5;i++){const a=(s.spin??now*.0016)+i*1.256;
           drawHorse(Math.sin(a)*u*.58,-u*.48+Math.cos(a)*u*.06+Math.sin(now*.008+i)*u*.03,u,
-            .7+.3*Math.cos(a),Math.cos(a)<=0,['#f2ead8','#c9a7eb','#8ecae6','#ffb4a2','#b9fbc0'][i],false);}
+            .7+.3*Math.cos(a),Math.cos(a)<=0,['#f2ead8','#c9a7eb','#8ecae6','#ffb4a2','#b9fbc0'][i],!!s.scary);}
         label(s.name,-u*1.72,u);
       }else{
         ctx.strokeStyle='#c9a7eb';ctx.lineWidth=Math.max(2,u*.035);
@@ -1288,19 +1298,19 @@ function updateRide(dt,now){
   if(ride?.id==="fish"){if(!document.hidden)fishingStep(ride,dt);return}
   if(!ride)return;
   if(ride.id==='carousel'){
-    ride.speed=Math.min(1.65,ride.speed+dt*.055); // разгоняется
+    ride.speed=Math.min(4.6,ride.speed+dt*(ride.speed>.95?.95:.055)); // озлобилась — резко срывается до 4.6 рад/с
     ride.angle+=ride.speed*dt;
-    if(ride.since){let q=track(ride,true);ride.angle=q.angle;ride.speed=Math.min(q.speed,1.65)}
+    if(ride.since){let q=track(ride,true);ride.angle=q.angle;ride.speed=Math.min(q.speed,4.6)}
     const base=ride.angle; // смотрим наружу, парк кружится; мышь добавляет свой поворот
     player.a+=base-ride.prevBase;ride.prevBase=base;
     player.x=24.5+Math.cos(ride.angle)*(render.aim?1.76:1.05);
     player.y=5.5+Math.sin(ride.angle)*(render.aim?1.76:1.05);
     player.eye=render.aim?1.39+(ride.since?track(ride,true).bob:.083*Math.sin(now*.0031)):.88+Math.sin(now*.011)*.07; // лошадка вверх-вниз
     if(ride.speed>.95&&!ride.fast){ride.fast=true;
-      setRideHud('🎠 Карусель разогналась… лошадки изменились. И смех. Откуда смех?! <b>Esc/E</b> — сойти!');}
+      setRideHud('🎠 Карусель НЕСЁТСЯ! Лошадки озлобились и крутятся всё быстрее. И смех. Откуда смех?! <b>Esc/E</b> — сойти!');}
     if(ride.fast&&!ride.scared){ride.scared=true;laugh();
       setTimeout(()=>{if(ride&&ride.id==='carousel')jumpscare('clown');},2600);}
-    if(ride.fast&&Math.random()<dt*.25)creak();
+    if(ride.fast&&Math.random()<dt*.7)creak(); // на бешеной скорости скрипит чаще
   }else if(ride.id==='ferris'){
     let shared=ride.since?track(ride,false):null;
     if(shared){
