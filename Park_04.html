@@ -224,6 +224,38 @@ function scream(){
   let s=AC.createBufferSource(),g=AC.createGain();s.buffer=raspBuffer;s.playbackRate.value=rate;g.gain.value=rate===1?.93:.48;s.connect(g);g.connect(master);s.start(AC.currentTime+(rate===1?0:.043))
  }
 }
+function rawr(){ // РАВР: зомби-рык, когда рука вылетает из стены
+ if(!AC||!soundOn)return;const t=AC.currentTime;
+ const g=AC.createGain();g.gain.setValueAtTime(0,t);
+ g.gain.linearRampToValueAtTime(.55,t+.055);
+ g.gain.setValueAtTime(.55,t+.34);
+ g.gain.exponentialRampToValueAtTime(.0001,t+.68);g.connect(master);
+ const am=AC.createGain();am.gain.value=.68;am.connect(g);
+ const lfo=AC.createOscillator(),lg=AC.createGain();
+ lfo.type='sine';lfo.frequency.setValueAtTime(31,t);
+ lfo.frequency.exponentialRampToValueAtTime(19,t+.6);
+ lg.gain.value=.34;lfo.connect(lg);lg.connect(am.gain);lfo.start(t);lfo.stop(t+.7);
+ const sh=AC.createWaveShaper(),curve=new Float32Array(256);
+ for(let i=0;i<256;i++){const x=i/128-1;curve[i]=Math.tanh(x*3.4)}
+ sh.curve=curve;
+ const fl=AC.createBiquadFilter();fl.type='lowpass';fl.Q.value=3.5;
+ fl.frequency.setValueAtTime(760,t);
+ fl.frequency.exponentialRampToValueAtTime(240,t+.62);
+ sh.connect(fl);fl.connect(am);
+ [[86,.34],[87.9,.34],[172,.13],[43,.3]].forEach(([f,v])=>{
+  const o=AC.createOscillator(),og=AC.createGain();
+  o.type=f<50?'sine':'sawtooth';
+  o.frequency.setValueAtTime(f,t);
+  o.frequency.exponentialRampToValueAtTime(f*.6,t+.58);
+  og.gain.value=v;o.connect(og);og.connect(sh);o.start(t);o.stop(t+.7);});
+ const nb=AC.createBuffer(1,Math.floor(AC.sampleRate*.62),AC.sampleRate),nd=nb.getChannelData(0);
+ for(let i=0;i<nd.length;i++)nd[i]=(Math.random()*2-1)*(1-i/nd.length);
+ const ns=AC.createBufferSource();ns.buffer=nb;
+ const bp=AC.createBiquadFilter();bp.type='bandpass';bp.frequency.value=340;bp.Q.value=.8;
+ const ng=AC.createGain();ng.gain.setValueAtTime(.16,t);
+ ng.gain.exponentialRampToValueAtTime(.0001,t+.62);
+ ns.connect(bp);bp.connect(ng);ng.connect(g);ns.start(t);
+}
 function knock(){noise(.09,.5,180);tone(90,.12,'sine',.4,50);}
 function shotSnd(){noise(.15,.5,2500);tone(160,.1,'square',.15,60);}
 function quack(){tone(420,.16,'sawtooth',.12,240);}
@@ -231,6 +263,21 @@ function creak(){tone(180+Math.random()*120,.8,'sawtooth',.02,90);}
 function laugh(){[660,620,580,520].forEach((f,i)=>setTimeout(()=>tone(f,.18,'square',.07,f*.8),i*170));}
 document.getElementById('soundBtn').onclick=e=>{initAudio();AC.resume();soundOn=!soundOn;master.gain.setTargetAtTime(soundOn?.8:0,AC.currentTime,.009);
   e.target.textContent=soundOn?'🔊':'🔇';if(soundOn)creak();};
+// ---------- ходьба: ножки топ-топ, на месте вместе ----------
+const walkStates=new Map();
+function updateWalk(id,x,y,now,still){
+ let s=walkStates.get(id);
+ if(!s){s={x,y,phase:0,swing:0,t:now};walkStates.set(id,s)}
+ const dt=Math.min(.1,Math.max(.001,(now-s.t)/1000));s.t=now;
+ let d=Math.hypot(x-s.x,y-s.y);s.x=x;s.y=y;
+ if(d>1)d=0; // телепорт/посадка — не шаг
+ const speed=d/dt;
+ const target=(!still&&speed>.18)?Math.min(1,speed/1.4):0;
+ if(target>0)s.phase+=d*7.5;
+ s.swing+=(target-s.swing)*Math.min(1,dt*9);
+ if(target===0&&s.swing<.01)s.swing=0;
+ return s;
+}
 // ---------- мультиплеер ----------
 let ws=null,myId=null;const others=new Map();
 const chatLog=document.getElementById('chatLog');
@@ -534,7 +581,7 @@ function connect(){
     else if(m.type==='join'){others.set(m.player.id,m.player);ensureVoicePeer(m.player.id);
       log('🎈 '+esc(m.player.name)+' зашёл в парк',1);updateVoiceUI();}
     else if(m.type==='leave'){const p=others.get(m.id);if(p)log('👋 '+esc(p.name)+' ушёл',1);
-      others.delete(m.id);closeVoicePeer(m.id);updateVoiceUI();}
+      others.delete(m.id);walkStates.delete(m.id);closeVoicePeer(m.id);updateVoiceUI();}
     else if(m.type==='pos'){const p=others.get(m.id);if(p){p.x=m.x;p.y=m.y;p.angle=m.angle;p.eye=m.eye;p.ride=m.ride;p.toy=m.toy;}}
     else if(m.type==='rename'){const p=others.get(m.id);if(p)p.name=m.name;updateVoiceUI();}
     else if(m.type==='voice-state'){const p=others.get(m.id);if(p)p.voice=!!m.enabled;updateVoiceUI();}
@@ -822,7 +869,7 @@ function drawSprites(now,horizon){
     if(ride&&(ride.id==='carousel'||ride.id==='ferris')&&ride.id===a.id)return; // ты НА нём, билборд не нужен
     list.push({kind:a.id,x:a.x,y:a.y,name:a.name});});
   others.forEach(p=>{const vp=voicePeers.get(p.id);
-    list.push({kind:'player',x:p.x,y:p.y,name:p.name,color:p.color,voice:!!p.voice,
+    list.push({kind:'player',id:p.id,ride:p.ride,x:p.x,y:p.y,name:p.name,color:p.color,voice:!!p.voice,
       speaking:!!(vp&&vp.speaking),eye:Math.max(0,(p.eye||.5)-.5)});});
   // живые объекты текущего аттракциона — в том же парке
   if(ride&&ride.id==='carousel'){
@@ -983,7 +1030,9 @@ function drawSprites(now,horizon){
       ctx.arc(u*.07,-u*.28,Math.max(2.4,u*.03),0,7);ctx.fill();
       label(s.name,-u*1.38,u);
     }else if(s.kind==='player'){
-      const bob=Math.sin(now*.008+s.x*7)*u*.02;
+      const walk=updateWalk(s.id,s.x,s.y,now,s.ride==='ferris'||s.ride==='carousel');
+      const step=Math.sin(walk.phase)*walk.swing;
+      const bob=-Math.abs(Math.cos(walk.phase))*u*.03*walk.swing;
       ctx.translate(0,bob);
       ctx.fillStyle='rgba(0,0,0,.35)';ctx.beginPath();ctx.ellipse(0,0,u*.24,u*.05,0,0,7);ctx.fill();
       ctx.fillStyle=s.color||'#ffd166';ctx.fillRect(-u*.16,-u*.62,u*.32,u*.4);
@@ -991,8 +1040,10 @@ function drawSprites(now,horizon){
       ctx.fillStyle=s.color||'#ffd166';
       ctx.fillRect(-u*.24,-u*.6,u*.08,u*.34);ctx.fillRect(u*.16,-u*.6,u*.08,u*.34); // руки
       ctx.fillStyle='#f2c99a';ctx.fillRect(-u*.24,-u*.28,u*.08,u*.07);ctx.fillRect(u*.16,-u*.28,u*.08,u*.07);
-      ctx.fillStyle='#334155';ctx.fillRect(-u*.15,-u*.22,u*.12,u*.22);ctx.fillRect(u*.03,-u*.22,u*.12,u*.22);
-      ctx.fillStyle='#111';ctx.fillRect(-u*.17,-u*.045,u*.16,u*.045);ctx.fillRect(u*.01,-u*.045,u*.16,u*.045);
+      for(let sd of [-1,1]){ // ножки качаются от бедра, в противофазе
+        ctx.save();ctx.translate(sd*u*.09,-u*.22);ctx.rotate(sd*step*.62);
+        ctx.fillStyle='#334155';ctx.fillRect(-u*.06,0,u*.12,u*.22);
+        ctx.fillStyle='#111';ctx.fillRect(-u*.08,u*.175,u*.16,u*.045);ctx.restore();}
       ctx.fillStyle='#f2c99a';ctx.fillRect(-u*.14,-u*.92,u*.28,u*.3);
       ctx.fillStyle='#2b1d12';ctx.fillRect(-u*.14,-u*.92,u*.28,u*.1);
       ctx.fillStyle='#000';ctx.fillRect(-u*.08,-u*.76,Math.max(2,u*.04),Math.max(2.5,u*.05));
@@ -1969,7 +2020,7 @@ function horror(t){
  if(score>best){best=score;wall={x:X+dx*.49,z:Z+dz*.49,a:Math.atan2(-dx,-dz),time:t,i:0}}}}
  if(!wall)return;let w=wall,k=t-w.time;if(Math.hypot(x-w.x,z-w.z)>2.35){wall=null;next=t+.25;return}
  if(k>3.3){wall=null;next=t+4+rnd()*3;return}
- if(k>[0,.24,.89,1.34][w.i]){spatial(((w.z-z)*cos(u)-(w.x-x)*sin(u))*2,true);w.i++;if(w.i===4)noise(.37,.5,820)}
+ if(k>[0,.24,.89,1.34][w.i]){spatial(((w.z-z)*cos(u)-(w.x-x)*sin(u))*2,true);w.i++;if(w.i===4){noise(.37,.5,820);rawr()}}
  if(k<1.34)return;
  uniforms.breach.value.set(w.x,.7,w.z,Math.abs(sin(w.a))>.5?1:2);for(let o of [hole,arm]){o.visible=true;o.position.set(w.x,.7,w.z);o.rotation.y=w.a}
  let reach=T.MathUtils.smoothstep(k,1.34,1.67)-T.MathUtils.smoothstep(k,2.07,2.53);
@@ -2122,8 +2173,11 @@ const people=new Map();
 function avatar(p){
 let o=group(),c=/^#[0-9a-f]{6}$/i.test(p.color)?parseInt(p.color.slice(1),16):red;
 ball(0,.49,0,.198,.257,.142,c);ball(0,.79,0,.197,.196,.185,c);ball(0,.78,.08,.157,.148,.123,black);
-for(let s of [-1,1]){ball(s*.059,.79,.193,.018,.034,.013,cream,1.6);rod([s*.154,.59,0],[s*.23,.32,0],.057,c);rod([s*.08,.32,0],[s*.09,.05,0],.067,black)}
-finish(all.pop());let toyMeshes=maps.map(m=>{let q=new T.Mesh(quad,m);q.position.set(.31,.36,.12);q.scale.set(.30,.35,1);q.rotation.z=-.12;q.visible=false;o.add(q);return q});let tag=document.createElement('canvas');tag.width=384;tag.height=64;let map=new T.CanvasTexture(tag);let label=new T.Sprite(new T.SpriteMaterial({map}));label.position.y=1.16;label.scale.set(1.45,.24,1);o.add(label);return {o,label,tag,map,toyMeshes}}
+for(let s of [-1,1]){ball(s*.059,.79,.193,.018,.034,.013,cream,1.6);rod([s*.154,.59,0],[s*.23,.32,0],.057,c)}
+finish(all.pop());
+let legs=[-1,1].map(s=>{let g=group(s*.08,.32,0,o);
+ rod([0,0,0],[s*.01,-.27,0],.067,black);ball(s*.01,-.285,.035,.058,.034,.095,black);
+ finish(all.pop());return g});let toyMeshes=maps.map(m=>{let q=new T.Mesh(quad,m);q.position.set(.31,.36,.12);q.scale.set(.30,.35,1);q.rotation.z=-.12;q.visible=false;o.add(q);return q});let tag=document.createElement('canvas');tag.width=384;tag.height=64;let map=new T.CanvasTexture(tag);let label=new T.Sprite(new T.SpriteMaterial({map}));label.position.y=1.16;label.scale.set(1.45,.24,1);o.add(label);return {o,label,tag,map,toyMeshes,legs}}
 const reflectionCam=new T.PerspectiveCamera(), reflectionSelf=avatar(player);
 reflectionSelf.label.visible=false;reflectionSelf.o.visible=false;
 const mirrors=[[24.5,23.955],[18.5,23.955]].map(([x,z])=>{
@@ -2149,7 +2203,10 @@ function reflect(now){
   c.projectionMatrixInverse.copy(c.projectionMatrix).invert();
   for(let item of mirrors)item.mirror.visible=false;
   const self=reflectionSelf.o;
-  reflectionSelf.toyMeshes.forEach((q,i)=>q.visible=bag.length&&bag[0]===i);self.position.set(player.x,hop,player.y);self.rotation.y=pi/2-player.a;self.scale.y=1-crouch*.39;self.visible=true;
+  reflectionSelf.toyMeshes.forEach((q,i)=>q.visible=bag.length&&bag[0]===i);
+  let selfWalk=updateWalk('self',player.x,player.y,now,!!ride),selfStep=Math.sin(selfWalk.phase)*selfWalk.swing;
+  reflectionSelf.legs[0].rotation.x=selfStep*.62;reflectionSelf.legs[1].rotation.x=-selfStep*.62;
+  self.position.set(player.x,hop,player.y);self.rotation.y=pi/2-player.a;self.scale.y=1-crouch*.39;self.visible=true;
   const saved=torch.value;torch.value=.1;
   r.setRenderTarget(target);r.render(scene,c);r.setRenderTarget(null);
   torch.value=saved;self.visible=false;for(let item of mirrors)item.mirror.visible=true;
@@ -2171,7 +2228,10 @@ let wheelRide=ride?.id==='ferris',horseRide=ride?.id==='carousel',shooting=ride?
 let wr=syncRide('ferris');wheel.rotation.z=wr?track(wr,false).angle-Math.floor(wr.seat/2)*pi/8:wheelRide?ride.theta:t*.086;pods.forEach(o=>o.rotation.z=-wheel.rotation.z);
 ducks.forEach((o,i)=>{let d=shooting?ride.ducks[i]:null;o.visible=!d||d.alive;o.position.set(d?d.x:5.5+(i<3?-.79:.79)+.54*sin(t*.71+i*4),.724+i%3*.3,24.15);o.scale.x=d&&d.v<0?-1:1});
 for(let [id,p] of others){placeGuest(p);let v=people.get(id);if(!v){v=avatar(p);people.set(id,v)}
-v.o.visible=Math.hypot(p.x-player.x,p.y-player.y,(p.eye||.5)-player.eye)>.41;let seated=p.ride==='ferris'||p.ride==='carousel';v.o.position.set(p.x,seated?p.eye-.26:Math.max(0,(p.eye||.5)-.5),p.y);v.o.scale.setScalar(seated?.72:1);if(!seated)v.o.scale.y=Math.min(1,.4+1.2*(p.eye||.5));v.o.rotation.y=pi/2-(p.angle||0);v.toyMeshes.forEach((q,i)=>q.visible=p.toy===i);let name=(voicePeers.get(id)?.speaking?'● ':'')+p.name;if(name!==v.name){v.name=name;let c=v.tag.getContext('2d');c.clearRect(0,0,384,64);c.fillStyle='#061320bb';c.fillRect(0,0,384,64);c.fillStyle='#fff4c9';c.font='bold 36px sans-serif';c.textAlign='center';c.fillText(name,192,46,367);v.map.needsUpdate=true}}
+v.o.visible=Math.hypot(p.x-player.x,p.y-player.y,(p.eye||.5)-player.eye)>.41;let seated=p.ride==='ferris'||p.ride==='carousel';v.o.position.set(p.x,seated?p.eye-.26:Math.max(0,(p.eye||.5)-.5),p.y);v.o.scale.setScalar(seated?.72:1);if(!seated)v.o.scale.y=Math.min(1,.4+1.2*(p.eye||.5));v.o.rotation.y=pi/2-(p.angle||0);
+let walk=updateWalk(id,p.x,p.y,now,seated),step=Math.sin(walk.phase)*walk.swing;
+v.legs[0].rotation.x=step*.62;v.legs[1].rotation.x=-step*.62;
+if(!seated)v.o.position.y+=Math.abs(Math.cos(walk.phase))*.022*walk.swing;v.toyMeshes.forEach((q,i)=>q.visible=p.toy===i);let name=(voicePeers.get(id)?.speaking?'● ':'')+p.name;if(name!==v.name){v.name=name;let c=v.tag.getContext('2d');c.clearRect(0,0,384,64);c.fillStyle='#061320bb';c.fillRect(0,0,384,64);c.fillStyle='#fff4c9';c.font='bold 36px sans-serif';c.textAlign='center';c.fillText(name,192,46,367);v.map.needsUpdate=true}}
 for(let [id,v] of people)if(!others.has(id)){scene.remove(v.o);v.o.children[0].geometry.dispose();v.label.material.dispose();v.map.dispose();people.delete(id)}
 cam.rotation.order='YXZ';
 if(started){cam.position.set(player.x,player.eye+.34,player.y);cam.rotation.set(player.pitch,-player.a-pi/2,0,'YXZ')}
