@@ -78,6 +78,24 @@ body.darkmaze #hud,body.darkmaze #chat:not(:focus-within){display:none}
 body.fishing #hud,body.fishing #voicePanel,body.fishing #chat,body.fishing #joy,body.fishing #bear,body.fishing #gift,body.fishing #actBtn{display:none!important}
 body.fishing #rideHud{bottom:3%;max-width:95vw;width:max-content;background:#06131ce6;color:#e3fcff;letter-spacing:.15px}
 body.fishing #game{cursor:crosshair}
+
+/* мобильные кнопки поверх канваса и всплывающий чат над кнопками */
+#actBtn,#stride,#joy{z-index:30!important;touch-action:none;-webkit-tap-highlight-color:transparent;user-select:none;-webkit-user-select:none}
+#actBtn{pointer-events:auto;font-weight:800;line-height:1.05}
+#actBtn small{display:block;font-size:12px;font-weight:700}
+#actBtn:active,#stride button:active{filter:brightness(1.35);transform:scale(.94)}
+#stride button{pointer-events:auto;min-height:44px;font-size:14px}
+#toasts{position:fixed;left:10px;bottom:calc(168px + env(safe-area-inset-bottom));z-index:35;width:min(360px,80vw);display:flex;flex-direction:column;gap:6px;pointer-events:none}
+.toast{background:rgba(8,10,24,.92);border:1px solid #ffc98199;border-radius:10px;color:#fff4d7;font-size:15px;line-height:1.4;padding:9px 12px;box-shadow:0 6px 20px rgba(0,0,0,.55);overflow-wrap:anywhere;opacity:0;transform:translateY(8px);transition:opacity .25s,transform .25s}
+.toast.show{opacity:1;transform:none}
+.toast.sys{color:#d9c8ff}
+@media(pointer:coarse){
+ #actBtn{width:84px;height:84px;right:16px;bottom:calc(118px + env(safe-area-inset-bottom))}
+ #stride{bottom:calc(8px + env(safe-area-inset-bottom))!important}
+ #chat{bottom:calc(8px + env(safe-area-inset-bottom));width:min(40vw,300px);opacity:1!important}
+ #chat input{font-size:16px;padding:10px}
+ #toasts{bottom:calc(222px + env(safe-area-inset-bottom))}
+}
 </style></head><body class="intro"><canvas id="world"></canvas><div id="shade"></div><button id="mode">Авто</button>
 <canvas tabindex="-1" id="game" width="960" height="540"></canvas>
 <div id="hud" class="panel">🎡 <b>Парк-страшилка</b><br>WASD — ходить · мышь — обзор · клик или зажми и веди<br>E — аттракцион · F — фонарик · Enter — чат · 🎙️ — голос рядом<br><span id="online">подключение…</span></div>
@@ -87,7 +105,7 @@ body.fishing #game{cursor:crosshair}
 <button id="micBtn" type="button" aria-pressed="false" title="Включить или выключить микрофон">🎙️ Мик: выкл</button>
 <div id="voiceStatus">Голос слышно только рядом</div><div id="voiceList"></div></div>
 <div id="chat" class="panel"><div id="chatLog"></div><input id="chatInput" placeholder="Написать друзьям… (Enter)" maxlength="200"></div>
-<div id="stride"><button id="runBtn">Бег</button><button id="lowBtn">Присесть</button><button id="upBtn">Прыжок</button></div><div id="joy"><div id="joyKnob"></div></div><button id="actBtn">E</button>
+<div id="toasts" aria-live="polite"></div><div id="stride"><button id="runBtn" type="button">Бег</button><button id="lowBtn" type="button">Присесть</button><button id="upBtn" type="button">Прыжок</button></div><div id="joy"><div id="joyKnob"></div></div><button id="actBtn" type="button" aria-label="Сесть на аттракцион">E<small>сесть</small></button>
 <canvas id="bear" width="440" height="380" style="width:220px;height:190px"></canvas><div id="flash"></div>
 <button id="rideExit">Сойти ✕ (Esc)</button><div id="rideHud" class="panel"></div>
 <div id="start"><small>✦ &nbsp; НОЧНОЙ СЕАНС &nbsp; ✦</small><h1>ПАРК<br><span>СТРАХА</span></h1>
@@ -281,9 +299,15 @@ function updateWalk(id,x,y,now,still){
 // ---------- мультиплеер ----------
 let ws=null,myId=null;const others=new Map();
 const chatLog=document.getElementById('chatLog');
+const toasts=document.getElementById('toasts');
+function toast(html,sys){if(!toasts)return;const t=document.createElement('div');t.className='toast'+(sys?' sys':'');t.innerHTML=html;toasts.appendChild(t);
+  while(toasts.children.length>4)toasts.firstChild.remove();
+  requestAnimationFrame(()=>t.classList.add('show'));
+  setTimeout(()=>{t.classList.remove('show');setTimeout(()=>t.remove(),300)},5600);}
 function log(html,sys){const d=document.createElement('div');if(sys)d.className='sys';
   d.innerHTML=html;chatLog.appendChild(d);chatLog.scrollTop=chatLog.scrollHeight;
-  while(chatLog.children.length>60)chatLog.firstChild.remove();}
+  while(chatLog.children.length>60)chatLog.firstChild.remove();
+  toast(html,sys);}
 function esc(s){return String(s).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));}
 // ---------- голосовой чат: WebRTC peer-to-peer, громкость по расстоянию ----------
 // Сигналинг (offer/answer/ice) идёт через существующий WebSocket по id игрока,
@@ -664,7 +688,11 @@ joy.addEventListener('touchmove',e=>{for(const t of e.touches)if(t.identifier===
   const l=Math.hypot(dx,dy);if(l>42){dx*=42/l;dy*=42/l;}
   knob.style.left=(39+dx)+'px';knob.style.top=(39+dy)+'px';joyVec={x:dx/42,y:dy/42};}e.preventDefault();},{passive:false});
 joy.addEventListener('touchend',()=>{joyVec={x:0,y:0};knob.style.left='39px';knob.style.top='39px';});
-document.getElementById('actBtn').onclick=()=>tryInteract();
+{const actBtn=document.getElementById('actBtn');let actAt=0;
+ const actFire=e=>{e.preventDefault();e.stopPropagation();const now=performance.now();if(now-actAt<350)return;actAt=now;tryInteract();};
+ actBtn.addEventListener('pointerdown',actFire);
+ actBtn.addEventListener('touchstart',actFire,{passive:false});
+ actBtn.addEventListener('click',actFire);}
 function solid(x,y){
  if(x>=17&&x<27&&Math.abs(y-28)<.065)return true;
  if(render.aim&&(Math.hypot(x-pondX,y-pondZ)<1.63||Math.hypot(x-24.5,y-5.5)<2.33||Math.abs(x-5.5)<3.22&&y>23.23&&y<25.02||Math.abs(x-5.5)<3.93&&y>4.6&&y<7.38||decor.some(d=>d.t!=='lamp'&&Math.hypot(x-d.x,y-d.y)<(d.t==='tent'?1:.16))))return true;return get(Math.floor(x),Math.floor(y))>0;}
@@ -674,9 +702,19 @@ function jump(){
 }
 function resetStride(){hop=vertical=crouch=0;player.eye=.5}
 for(let [id,code] of [['upBtn','Space'],['runBtn','ShiftLeft'],['lowBtn','ControlLeft']]){
- const el=document.getElementById(id);
- el.onpointerdown=e=>{e.preventDefault();el.setPointerCapture(e.pointerId);if(code==='Space')jump();else keys[code]=true};
- el.onlostpointercapture=el.onpointercancel=el.onpointerup=()=>keys[code]=false
+ const el=document.getElementById(id);let downAt=0;
+ const press=e=>{e.preventDefault();e.stopPropagation();const now=performance.now();if(now-downAt<300)return;downAt=now;
+   try{if(e.pointerId!==undefined)el.setPointerCapture(e.pointerId)}catch(_){}
+   if(code==='Space'){if(ride?.id==='fish')fishCast();else jump()}else keys[code]=true};
+ const release=e=>{if(e)e.preventDefault();keys[code]=false};
+ el.addEventListener('pointerdown',press);
+ el.addEventListener('touchstart',press,{passive:false});
+ el.addEventListener('pointerup',release);
+ el.addEventListener('pointercancel',release);
+ el.addEventListener('lostpointercapture',release);
+ el.addEventListener('touchend',release,{passive:false});
+ el.addEventListener('touchcancel',release,{passive:false});
+ el.addEventListener('contextmenu',e=>e.preventDefault());
 }
 
 function move(dt){
